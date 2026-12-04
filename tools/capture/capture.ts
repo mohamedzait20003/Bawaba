@@ -46,14 +46,14 @@ export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
 
   for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+    binary += String.fromCodePoint(...bytes.subarray(index, index + 0x8000));
   }
 
   return btoa(binary);
 }
 
 export function base64ToBytes(text: string): Uint8Array {
-  return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+  return Uint8Array.from(atob(text), (char) => char.codePointAt(0) as number);
 }
 
 function keptHeaders(headers: Headers): Record<string, string> {
@@ -66,6 +66,30 @@ function keptHeaders(headers: Headers): Record<string, string> {
   });
 
   return kept;
+}
+
+// Stops reading once the body passes MAX_BODY_BYTES, so a chunked body without content-length can't fill memory.
+async function readBody(request: Request): Promise<Uint8Array | undefined> {
+  let length = 0;
+  const limit = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      length += chunk.length;
+
+      if (length > MAX_BODY_BYTES) {
+        controller.error(new RangeError("Body too large"));
+      } else {
+        controller.enqueue(chunk);
+      }
+    },
+  });
+
+  try {
+    return new Uint8Array(await new Response(request.body?.pipeThrough(limit) ?? null).arrayBuffer());
+  } catch (error) {
+    if (length > MAX_BODY_BYTES) return undefined;
+
+    throw error;
+  }
 }
 
 // Routes: /hooks/<gateway> or /hooks/<gateway>/<label>, for any method (redirects arrive as GET).
@@ -97,9 +121,9 @@ export async function captureRequest(request: Request, options: CaptureOptions):
     return { status: 413, message: "Body too large" };
   }
 
-  const body = new Uint8Array(await request.arrayBuffer());
+  const body = await readBody(request);
 
-  if (body.length > MAX_BODY_BYTES) {
+  if (body === undefined) {
     return { status: 413, message: "Body too large" };
   }
 

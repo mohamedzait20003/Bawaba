@@ -103,15 +103,18 @@ type ClaimResult =
 **Flow for a money-moving call with an `idempotencyKey`** (`runIdempotent(call, send)` in `src/idempotency.ts`, built on Day 3):
 1. **Check the key:** a string of 1 to 255 characters (`MAX_IDEMPOTENCY_KEY_LENGTH`, Proposal), or `InvalidArgumentError` before anything is claimed. Without a key, the call is simply sent.
 2. **Fingerprint** `{ gateway, operation, params }`: stable JSON (`stableStringify`: keys sorted by code unit, `undefined` properties dropped, `toJSON` applied once as in JSON) → SHA-256 → hex. Covering the gateway and operation means one key can't be reused across operations. Non-JSON data (NaN, `Infinity`, `bigint`, functions, symbols, bytes, `Map`, cycles) is an `InvalidArgumentError`.
+   - If the call's optional `signal` is already aborted, its reason is thrown here, before anything is claimed (a never-sent abort, §3.2).
 3. **`claim`** the key:
    - a different fingerprint, whether completed or held → `IdempotencyError` (`idempotency_key_reused`);
    - `completed` with the same fingerprint → return the stored result, without sending;
    - `held` with the same fingerprint → `IdempotencyError` (`idempotency_outcome_unknown`).
 4. **Send the request.**
 5. **Record the outcome:**
-   - success → `complete`. If the store fails here, the result is still returned (the payment happened) and the key stays held, which is the safe side;
-   - a definite failure → `release`: a 4xx `ApiError`, or one of the never-sent errors (`InvalidArgumentError`, `ConfigError`, `CapabilityError`);
-   - `OutcomeUnknownError`, and **every other error** (a 5xx, a caller abort, a bug) → **keep the claim.** Only `reconcile` releases it, once it knows the true state.
+   - success → `complete`. If the store fails here, by rejecting or by throwing, the result is still returned (the payment happened) and the key stays held, which is the safe side;
+   - a definite failure → `release`: a 4xx `ApiError`, or one of the never-sent errors (`InvalidArgumentError`, `ConfigError`, `CapabilityError`). A store failure during `release` never replaces the gateway's error;
+   - `OutcomeUnknownError`, and **every other error** (a 5xx, an abort during the call, a bug) → **keep the claim.** Only `reconcile` releases it, once it knows the true state.
+
+**Rule for gateway clients:** `runIdempotent` can't tell when `send` reached `fetch`, so it trusts the error class. Inside `send`, nothing that runs after the response arrives may throw a never-sent error. A response the client can't read (for example an amount the money helpers reject) must be thrown as an error that keeps the claim, such as `OutcomeUnknownError` with the parse failure as its `cause`. Otherwise the claim is released after the gateway moved the money, and a retry with the same key would move it again. Validate input and assert capabilities before calling `runIdempotent`.
 
 **Store and gateway mapping:**
 - **Store:** the default is `MemoryIdempotencyStore`, per process. Completed records expire after 24 hours (`COMPLETED_RECORD_TTL_MS`); held records never expire. Expired records are swept at most once a minute. Apps provide Redis or database stores through the interface; none is bundled.
@@ -158,7 +161,7 @@ type ClaimResult =
 ### 3.8 Webhook input helpers
 
 Built on Day 3, in `src/webhooks.ts`:
-- **`RawWebhookRequest`:** `{ rawBody: string | Uint8Array; headers?; query? }`. Headers can be a `Headers` object or a record (values may be arrays, as Node gives them); the query can be a string, `URLSearchParams` or a record.
+- **`RawWebhookRequest`:** `{ rawBody: string | Uint8Array; headers?; query? }`. Headers can be a `Headers` object or a record (values may be arrays, as Node gives them); the query can be a string, `URLSearchParams` or a record. `Headers` and `URLSearchParams` are recognised by shape (iterable entries), not `instanceof`, so those from undici, node-fetch, a polyfill or another realm work too.
 - **`normalizeWebhookRequest(input)`** refuses anything but a string or `Uint8Array` body (`InvalidArgumentError`: a parsed body changes the signed values). It returns `rawBody` as given, `body` (UTF-8 text) and `bytes`, plus frozen, prototype-free records:
   - headers with lowercase names; repeated values, and two spellings of one name, are joined with `", "` as `Headers` does, so an ambiguous signature header never verifies;
   - the query with the **first** value of each parameter; non-string values (such as nested objects from a query parser) are skipped.
@@ -527,7 +530,7 @@ All scripts are TypeScript (`scripts/*.ts`), type-checked with `scripts/tsconfig
 2. **Local capture** (`tools/capture-server.ts`) behind a tunnel (cloudflared or ngrok), for interactive sessions. It writes the same capture format to the git-ignored `tools/.captures/`.
 3. **Playwright (dev dependency only)**, to drive hosted pages, 3DS challenges, the Amazon Payment Services form POST and Geidea's JS checkout. Gateways may block headless browsers (Uncertain); the fallback is a documented manual capture run before each release. Not added yet.
 4. **Fixture recorder and scrubber** (`tools/fixtures/`):
-   - **`scrub.ts`** replaces names, emails, phones (consistently: one real number, one fake), addresses, card numbers and masked PANs, BIN and last-four fields, credentials, merchant IDs and IP addresses, by key and, for emails and card numbers, wherever they appear. It works on the raw text and never re-serializes JSON or forms, so every byte it doesn't replace stays as captured. It also drops `content-length` and `host`.
+   - **`scrub.ts`** replaces names, emails, phones (consistently: one real number, one fake), addresses, card numbers and masked PANs, BIN and last-four fields, credentials, merchant IDs and IP addresses, by key and, for emails and card numbers, wherever they appear. Keys are matched in JSON strings and numbers, form pairs, query parameters and header names (without `x-`). A neutral key takes its parent object's meaning for phones and merchant IDs (`phone.number`, `merchant.id`), and `state`, `area`, `district` and `floor` count as address only inside an address, billing or shipping object. It works on the raw text and never re-serializes JSON or forms, so every byte it doesn't replace stays as captured. It also drops `content-length` and `host`.
    - **`record.ts`** scrubs a capture, re-signs it with `test_secret_do_not_use` through the gateway's signer in `signers.ts`, and writes `fixtures/<gateway>/<source>-<scenario>.json`. Signers are added on each gateway's build day; until then it writes a draft to `tools/.captures/drafts/` and exits with code 2. A `sandbox` fixture needs an account alias and `--verified-original`.
 
 ## 13. Uncertainty register

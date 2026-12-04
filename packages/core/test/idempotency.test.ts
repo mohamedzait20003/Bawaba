@@ -220,7 +220,7 @@ describe("runIdempotent", () => {
   it.each([
     ["a 5xx ApiError", new GatewayServerError("m", { status: 503 })],
     ["an unexpected error", new TypeError("bug")],
-    ["a caller abort", new DOMException("aborted", "AbortError")],
+    ["a caller abort during the call", new DOMException("aborted", "AbortError")],
   ])("keeps the claim after %s, because the outcome may be unknown", async (_label, error) => {
     const store = new MemoryIdempotencyStore();
 
@@ -236,12 +236,42 @@ describe("runIdempotent", () => {
     expect((await store.get("refund:order_1"))?.state).toBe("held");
   });
 
+  it("returns a successful result even if the store throws synchronously while recording it", async () => {
+    const store = new MemoryIdempotencyStore();
+    vi.spyOn(store, "complete").mockImplementation(() => {
+      throw new Error("cannot serialize");
+    });
+
+    expect(await runIdempotent(call(store), async () => "paid")).toBe("paid");
+  });
+
   it("throws the gateway's error even if the store fails to release the claim", async () => {
     const store = new MemoryIdempotencyStore();
     vi.spyOn(store, "release").mockRejectedValue(new Error("store down"));
     const error = new BadRequestError("m", { status: 422 });
 
     await expect(runIdempotent(call(store), () => Promise.reject(error))).rejects.toBe(error);
+  });
+
+  it("throws the gateway's error even if the store throws synchronously while releasing", async () => {
+    const store = new MemoryIdempotencyStore();
+    vi.spyOn(store, "release").mockImplementation(() => {
+      throw new Error("store down");
+    });
+    const error = new BadRequestError("m", { status: 422 });
+
+    await expect(runIdempotent(call(store), () => Promise.reject(error))).rejects.toBe(error);
+  });
+
+  it("claims nothing and sends nothing when the caller's signal is already aborted", async () => {
+    const store = new MemoryIdempotencyStore();
+    const send = vi.fn(async () => "x");
+    const reason = new DOMException("aborted", "AbortError");
+
+    await expect(runIdempotent({ ...call(store), signal: AbortSignal.abort(reason) }, send)).rejects.toBe(reason);
+    expect(send).not.toHaveBeenCalled();
+    expect(await store.get("refund:order_1")).toBeUndefined();
+    expect(await runIdempotent({ ...call(store), signal: new AbortController().signal }, send)).toBe("x");
   });
 
   it.each(["", "k".repeat(MAX_IDEMPOTENCY_KEY_LENGTH + 1), 42 as unknown as string])("rejects the key %j before claiming", async (key) => {

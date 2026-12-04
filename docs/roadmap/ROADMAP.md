@@ -234,7 +234,7 @@ Record them in commit 11.
 
 - **Idempotency key:** a non-empty string of at most 255 characters (Proposal). The fingerprint covers the gateway and operation as well as the parameters, so one key can't be reused across operations.
 - **Completed records** in the memory store expire after 24 hours; held records never expire, because only `reconcile` may release them.
-- **Which errors release a claim:** a 4xx `ApiError`, and the never-sent errors (`InvalidArgumentError`, `ConfigError`, `CapabilityError`). Every other error keeps it, which is the safe side.
+- **Which errors release a claim:** a 4xx `ApiError`, and the never-sent errors (`InvalidArgumentError`, `ConfigError`, `CapabilityError`). Every other error keeps it, which is the safe side. A signal that is already aborted throws before claiming. Gateway clients must never throw a never-sent error after the response arrives (TECHNICAL_SPECIFICATIONS §3.3, from the Day 3 review).
 - **Receiver:** a Cloudflare Worker (free tier) rather than a Vercel function, because KV gives storage with no database.
 
 ### 5.4 In parallel (the lead)

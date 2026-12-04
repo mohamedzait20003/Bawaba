@@ -84,6 +84,33 @@ describe("capturing", () => {
     expect((await handle(actual, env, options)).status).toBe(413);
   });
 
+  it("stops reading a streamed body without content-length as soon as it passes the limit", async () => {
+    const { env } = setup();
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        controller.enqueue(new Uint8Array(65_536));
+      },
+    });
+    const request = new Request("https://rx.example.test/hooks/tap", { method: "POST", body, duplex: "half" } as RequestInit);
+
+    expect((await handle(request, env, options)).status).toBe(413);
+    expect(pulls).toBeLessThan(40);
+  });
+
+  it("passes on a body that fails for another reason", async () => {
+    const { env } = setup();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("connection reset"));
+      },
+    });
+    const request = new Request("https://rx.example.test/hooks/tap", { method: "POST", body, duplex: "half" } as RequestInit);
+
+    await expect(handle(request, env, options)).rejects.toThrow();
+  });
+
   it("answers the root path for health checks", async () => {
     const { env } = setup();
     expect(await (await handle(new Request("https://rx.example.test/"), env)).text()).toBe("Bawaba webhook receiver");
