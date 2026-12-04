@@ -56,6 +56,19 @@ describe("normalizeWebhookRequest: headers", () => {
     expect(normalizeWebhookRequest({ rawBody: "", headers: new Headers({ HashString: "h" }) }).headers).toEqual({ hashstring: "h" });
   });
 
+  it("accepts a Headers object from another Fetch implementation, which keeps its entries internally", () => {
+    class ForeignHeaders {
+      readonly #entries: [string, string][] = [["X-Signature", "s"]];
+
+      [Symbol.iterator](): Iterator<[string, string]> {
+        return this.#entries[Symbol.iterator]();
+      }
+    }
+
+    const headers = new ForeignHeaders() as unknown as Headers;
+    expect(normalizeWebhookRequest({ rawBody: "", headers }).headers).toEqual({ "x-signature": "s" });
+  });
+
   it("joins two spellings of one name, so an ambiguous signature header never verifies", () => {
     expect(normalizeWebhookRequest({ rawBody: "", headers: { Signature: "a", signature: "b" } }).headers).toEqual({ signature: "a, b" });
   });
@@ -94,6 +107,23 @@ describe("normalizeWebhookRequest: query", () => {
         ]),
       }).query,
     ).toEqual({ a: "1" });
+  });
+
+  it("accepts URLSearchParams from another implementation, and refuses an iterable that does not give pairs", () => {
+    const foreign = {
+      *[Symbol.iterator]() {
+        yield ["hmac", "a"];
+        yield ["hmac", "b"];
+      },
+    } as unknown as URLSearchParams;
+    const broken = {
+      *[Symbol.iterator]() {
+        yield 42;
+      },
+    } as unknown as URLSearchParams;
+
+    expect(normalizeWebhookRequest({ rawBody: "", query: foreign }).query).toEqual({ hmac: "a" });
+    expect(() => normalizeWebhookRequest({ rawBody: "", query: broken })).toThrow(InvalidArgumentError);
   });
 
   it("accepts a record, keeping first values and skipping anything that is not a string", () => {

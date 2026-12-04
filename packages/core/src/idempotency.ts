@@ -213,6 +213,8 @@ export interface IdempotentCall {
   readonly gateway: string;
   readonly operation: string;
   readonly params: unknown;
+  // The caller's signal. If it's already aborted, nothing is claimed or sent.
+  readonly signal?: AbortSignal;
 }
 
 function assertKey(key: unknown): asserts key is string {
@@ -227,6 +229,13 @@ function isDefiniteFailure(error: unknown): boolean {
   }
 
   return error instanceof InvalidArgumentError || error instanceof ConfigError || error instanceof CapabilityError;
+}
+
+// A store can fail by rejecting or by throwing. Neither may replace the gateway's answer.
+function ignoreStoreFailure(action: () => Promise<void>): Promise<void> {
+  return Promise.resolve()
+    .then(action)
+    .catch(() => undefined);
 }
 
 function replay(call: IdempotentCall, claim: Exclude<ClaimResult, { state: "claimed" }>, expected: string): unknown {
@@ -257,6 +266,9 @@ export async function runIdempotent<T>(call: IdempotentCall, send: () => Promise
   assertKey(key);
 
   const expected = await fingerprint({ gateway: call.gateway, operation: call.operation, params: call.params });
+
+  call.signal?.throwIfAborted();
+
   const claim = await call.store.claim(key, expected);
 
   if (claim.state !== "claimed") {
@@ -269,14 +281,14 @@ export async function runIdempotent<T>(call: IdempotentCall, send: () => Promise
     result = await send();
   } catch (error) {
     if (isDefiniteFailure(error)) {
-      await call.store.release(key).catch(() => undefined);
+      await ignoreStoreFailure(() => call.store.release(key));
     }
 
     throw error;
   }
 
   // If the store fails here, the payment still succeeded: return it. The key stays held, which is the safe side.
-  await call.store.complete(key, result).catch(() => undefined);
+  await ignoreStoreFailure(() => call.store.complete(key, result));
 
   return result;
 }

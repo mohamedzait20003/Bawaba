@@ -1,28 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { luhn } from "../../scripts/test-cards.ts";
 import { bytesToBase64, type Capture } from "../capture/capture.ts";
-import { categoryOf, Scrubber } from "../fixtures/scrub.ts";
+import { categoryIn, categoryOf, Scrubber } from "../fixtures/scrub.ts";
 
 // A Luhn-valid number that is not a public test card, built at runtime so no real-looking number sits in the source.
 function withCheckDigit(partial: string): string {
-  for (let digit = 0; digit <= 9; digit++) {
-    const candidate = `${partial}${digit}`;
-    let sum = 0;
+  const candidate = Array.from({ length: 10 }, (_, digit) => `${partial}${digit}`).find(luhn);
 
-    for (let i = 0; i < candidate.length; i++) {
-      let d = Number(candidate[candidate.length - 1 - i]);
+  if (candidate === undefined) throw new Error("unreachable");
 
-      if (i % 2 === 1) {
-        d *= 2;
-        if (d > 9) d -= 9;
-      }
-
-      sum += d;
-    }
-
-    if (sum % 10 === 0) return candidate;
-  }
-
-  throw new Error("unreachable");
+  return candidate;
 }
 
 const REAL_CARD = withCheckDigit("400000123456789");
@@ -48,8 +35,33 @@ describe("categoryOf", () => {
     expect(categoryOf(key)).toBe(category);
   });
 
-  it.each(["amount", "currency", "status", "id", "order_id", "country", "signature", "created_at"])("%s is kept", (key) => {
+  it.each(["amount", "currency", "status", "id", "order_id", "country", "signature", "created_at", "state", "area"])("%s is kept", (key) => {
     expect(categoryOf(key)).toBeUndefined();
+  });
+});
+
+describe("categoryIn", () => {
+  it.each([
+    ["phone", "number", "phone"],
+    ["customer_phone", "number", "phone"],
+    ["merchant", "id", "merchant"],
+    ["terminal", "id", "merchant"],
+    ["billing_data", "state", "address"],
+    ["shipping_data", "floor", "address"],
+    ["customer", "email", "email"],
+    [undefined, "email", "email"],
+  ])("%s.%s is %s", (parent, key, category) => {
+    expect(categoryIn(parent, key)).toBe(category);
+  });
+
+  it.each([
+    ["phone", "country_code"],
+    ["order", "id"],
+    ["transaction", "state"],
+    [undefined, "state"],
+    ["token", "id"],
+  ])("%s.%s is kept", (parent, key) => {
+    expect(categoryIn(parent, key)).toBeUndefined();
   });
 });
 
@@ -89,6 +101,39 @@ describe("Scrubber.scrubJson", () => {
     expect(new Scrubber().scrubJson(body)).toBe(
       '{"note":"contact customer@example.com or ops@example.com","ref":"4111111111111111","test":"4111111111111111","n":4111111111111111,"id":12345}',
     );
+  });
+
+  it("replaces numbers under any sensitive key, and keeps them numbers", () => {
+    const body = '{"postal_code":12611,"building":12,"floor":-2.5,"last_four":2346,"bin":411112,"otp_token":482913,"first_six":411111}';
+    const scrubber = new Scrubber();
+
+    expect(scrubber.scrubJson(body)).toBe(
+      '{"postal_code":10000,"building":10,"floor":-2.5,"last_four":1111,"bin":411111,"otp_token":100000,"first_six":411111}',
+    );
+    expect(scrubber.counts).toEqual({ address: 2, card: 2, credential: 1 });
+  });
+
+  it("replaces a fractional number under a sensitive key with 0", () => {
+    expect(new Scrubber().scrubJson('{"billing":{"floor":2.5,"state":"Giza"}}')).toBe('{"billing":{"floor":0,"state":"Test Address"}}');
+  });
+
+  it("replaces phones and merchant IDs stored as nested objects, and keeps the country code", () => {
+    const body =
+      '{"customer":{"phone":{"country_code":"965","number":"51234567","type":"mobile"}},"merchant":{"id":"599424"},"order":{"merchant":{"id":599424}}}';
+    expect(new Scrubber().scrubJson(body)).toBe(
+      '{"customer":{"phone":{"country_code":"965","number":"+201000000001","type":"mobile"}},"merchant":{"id":"MID-0000-0000"},"order":{"merchant":{"id":100000}}}',
+    );
+  });
+
+  it("keeps a status called state, outside an address", () => {
+    expect(new Scrubber().scrubJson('{"state":"CAPTURED","area":"payments","obj":{"state":"PAID"}}')).toBe(
+      '{"state":"CAPTURED","area":"payments","obj":{"state":"PAID"}}',
+    );
+  });
+
+  it("keeps numeric timestamps and IDs that pass Luhn but cannot be card numbers", () => {
+    const timestamp = withCheckDigit("176354640000");
+    expect(new Scrubber().scrubJson(`{"created_at":${timestamp}}`)).toBe(`{"created_at":${timestamp}}`);
   });
 
   it("keeps empty values and negative or fractional numbers", () => {
@@ -132,13 +177,27 @@ describe("Scrubber.scrubCapture", () => {
       method: "POST",
       path: "/hooks/paymob",
       rawQuery: "hmac=abc&email=a%40gmail.com&hmac=second",
-      headers: { "content-type": "application/json", "content-length": "44", host: "rx.example.test", "x-note": "from a@gmail.com" },
+      headers: {
+        "content-type": "application/json",
+        "content-length": "44",
+        host: "rx.example.test",
+        "x-note": "from a@gmail.com",
+        "x-api-key": "real-key",
+        "x-merchant-id": "599424",
+        "x-client-ip": "203.0.113.9",
+      },
       rawBodyBase64: bytesToBase64(new TextEncoder().encode('{"first_name":"Ù…Ù†Ù‰","amount":"250.00"}')),
     };
 
     expect(new Scrubber().scrubCapture(capture)).toEqual({
       rawBody: '{"first_name":"Test","amount":"250.00"}',
-      headers: { "content-type": "application/json", "x-note": "from customer@example.com" },
+      headers: {
+        "content-type": "application/json",
+        "x-note": "from customer@example.com",
+        "x-api-key": "test_fake_do_not_use",
+        "x-merchant-id": "MID-0000-0000",
+        "x-client-ip": "192.0.2.1",
+      },
       query: { hmac: "abc", email: "customer@example.com" },
     });
   });

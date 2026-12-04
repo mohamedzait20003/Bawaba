@@ -5,15 +5,40 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
-import { captureRequest } from "./capture/capture.ts";
+import { captureRequest, MAX_BODY_BYTES, parseHookPath } from "./capture/capture.ts";
 
 const port = Number(process.argv[2] ?? process.env.PORT ?? 8787);
 const outputDir = join(import.meta.dirname, ".captures");
 
+class Refused extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(status === 404 ? "Not found. Use /hooks/<gateway> or /hooks/<gateway>/<label>." : "Body too large");
+    this.status = status;
+  }
+}
+
+// The route and size are checked before and while reading, so nothing past MAX_BODY_BYTES is ever buffered.
 async function toRequest(message: IncomingMessage): Promise<Request> {
+  if (parseHookPath(new URL(message.url ?? "/", "http://localhost").pathname) === undefined) {
+    throw new Refused(404);
+  }
+
+  if (Number(message.headers["content-length"] ?? "0") > MAX_BODY_BYTES) {
+    throw new Refused(413);
+  }
+
   const chunks: Buffer[] = [];
+  let length = 0;
 
   for await (const chunk of message) {
+    length += (chunk as Buffer).length;
+
+    if (length > MAX_BODY_BYTES) {
+      throw new Refused(413);
+    }
+
     chunks.push(chunk as Buffer);
   }
 
@@ -50,6 +75,12 @@ createServer((message, response) => {
       response.writeHead(200, { "content-type": "text/plain" }).end("OK");
     })
     .catch((error: unknown) => {
+      if (error instanceof Refused) {
+        // Leaving the read loop early destroys the request, so the client may see a reset instead of this answer.
+        if (!response.headersSent && !response.destroyed) response.writeHead(error.status, { "content-type": "text/plain" }).end(error.message);
+        return;
+      }
+
       console.error("capture failed:", error instanceof Error ? error.message : error);
       response.writeHead(500).end("Capture failed");
     });

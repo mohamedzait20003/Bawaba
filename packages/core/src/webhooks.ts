@@ -45,11 +45,21 @@ function firstValues(entries: Iterable<[string, unknown]>): Readonly<Record<stri
   return Object.freeze(record);
 }
 
+// By shape, not instanceof: Headers and URLSearchParams from undici, node-fetch, a polyfill or another realm
+// keep their entries internally, so Object.entries would silently return none of them.
+function isIterable(value: unknown): value is Iterable<[string, unknown]> {
+  return typeof value === "object" && value !== null && typeof (value as { [Symbol.iterator]?: unknown })[Symbol.iterator] === "function";
+}
+
+function entriesOf(input: object | undefined): Iterable<[string, unknown]> {
+  return isIterable(input) ? input : Object.entries(input ?? {});
+}
+
 function normalizeHeaders(input: HeaderInput | undefined): Readonly<Record<string, string>> {
   const headers = new Headers();
 
   try {
-    const entries: Iterable<[string, unknown]> = input instanceof Headers ? input : Object.entries(input ?? {});
+    const entries = entriesOf(input);
 
     for (const [name, value] of entries) {
       for (const item of Array.isArray(value) ? value : [value]) {
@@ -66,11 +76,15 @@ function normalizeHeaders(input: HeaderInput | undefined): Readonly<Record<strin
 }
 
 function normalizeQuery(input: QueryInput | undefined): Readonly<Record<string, string>> {
-  if (typeof input === "string" || input instanceof URLSearchParams) {
+  if (typeof input === "string") {
     return firstValues(new URLSearchParams(input));
   }
 
-  return firstValues(Object.entries(input ?? {}));
+  try {
+    return firstValues(entriesOf(input));
+  } catch (cause) {
+    throw new InvalidArgumentError("A webhook query parameter is invalid", { cause });
+  }
 }
 
 function isRequestLike(input: unknown): input is { rawBody?: unknown; headers?: HeaderInput; query?: QueryInput } {
