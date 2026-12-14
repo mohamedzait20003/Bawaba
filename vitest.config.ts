@@ -34,7 +34,6 @@ export default defineConfig({
   ssr: { resolve: { conditions, externalConditions: conditions } },
   test: {
     passWithNoTests: true,
-    // Vitest rejects an empty project list, so leave it unset until a package exists.
     ...(projects.length > 0 ? { projects } : {}),
     coverage: {
       provider: "v8",
@@ -42,6 +41,7 @@ export default defineConfig({
       thresholds: {
         "packages/core/src/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
         "packages/testing/src/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
+        "packages/fawry/src/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
       },
     },
   },
