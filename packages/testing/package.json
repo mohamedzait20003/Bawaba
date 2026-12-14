@@ -20,6 +20,17 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./fawry": {
+      "@bawabajs/source": "./src/fawry.ts",
+      "import": {
+        "types": "./dist/fawry.d.ts",
+        "default": "./dist/fawry.js"
+      },
+      "require": {
+        "types": "./dist/fawry.d.cts",
+        "default": "./dist/fawry.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "files": [
