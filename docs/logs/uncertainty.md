@@ -40,6 +40,7 @@ Labels: **Verified**, **Secondary**, **Uncertain** (see PRODUCT_REQUIREMENTS).
 | FWY-09 | Fawry | How to "pay" a reference code in staging | Uncertain | [fawry.md](../specifications/gateways/fawry.md) validation checklist | Open | | |
 | FWY-10 | Fawry | The refund and cancel signature orders; transaction listing; saved cards | Uncertain | [fawry.md](../specifications/gateways/fawry.md) validation checklist | Open | | |
 | FWY-11 | Fawry | Allowed `language` values | Uncertain | [fawry.md](../specifications/gateways/fawry.md) validation checklist | Open | | |
+| FWY-12 | Fawry | No gateway-provided test vector for any signature: the portal was unreachable (8 December 2026), so the client's tests check our reading of fawry.md against the independent `@bawabajs/testing/fawry` signer | Uncertain | A documented signature example from the official portal, or a captured staging notification | Open | | Every Fawry capability is `beta` (Day 4) |
 | GDA-01 | Geidea | The request timestamp format | Uncertain | [geidea.md](../specifications/gateways/geidea.md) validation checklist | Open | | |
 | GDA-02 | Geidea | Whether `merchantReferenceId` must be a UUID | Uncertain | [geidea.md](../specifications/gateways/geidea.md) validation checklist | Open | | |
 | GDA-03 | Geidea | The callback HTTP method, body fields and signature field name | Uncertain | [geidea.md](../specifications/gateways/geidea.md) validation checklist | Open | | |
