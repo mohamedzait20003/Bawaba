@@ -8,7 +8,7 @@ This document says **when and how** Bawaba gets built: the two-week schedule, th
 
 ## 1. Summary
 
-- **Who:** the lead, working **solo** and building with **Claude Code**. Up to two more developers may join later (section 8).
+- **Who:** the lead, working **solo** and building with **Claude Code**. Up to two more developers may join later (section 9).
 - **Scope:** **all seven gateways from the start**: Paymob, Kashier, Fawry, Geidea, PayTabs, Amazon Payment Services and Tap. There are no waves; no gateway is deferred or released without the others.
 - **Two-week target:** `0.1.0` of all ten packages (core, seven clients, facade, testing) on the npm **`next`** tag. Every operation not yet proven in a sandbox is marked `beta`.
 - **Then `1.0.0`:** once every gateway's verifiers are proven against real callbacks and an outside reviewer has checked the security-critical code. That depends on gateway onboarding, not on coding speed.
@@ -244,13 +244,60 @@ Record them in commit 11.
 
 ### 5.5 Day-3 definition of done
 
+- [x] The PR is merged into `main` with CI green on every check.
+- [x] Core exports idempotency, capabilities, webhook input helpers and redaction, and `@bawabajs/core/conformance` runs; still zero dependencies and no Node built-ins.
+- [x] A 5xx on a mutation is proven to keep the idempotency claim (Milestone 1 acceptance).
+- [ ] The receiver is deployed and has captured at least one sandbox callback *(the lead; deployed on 25 November 2026, waiting for the first sandbox callback)*.
+- [x] `/code-review` has been run on the PR, and its findings are fixed or explained *(ultrareview; fixed in `fix: address the Day 3 review findings`, with finding 7 answered by the gateway-client rule in TECHNICAL_SPECIFICATIONS §3.3)*.
+
+## 6. Day 4: `@bawabajs/fawry`
+
+**Goal:** the Fawry client (PayAtFawry charges, status, refund and cancel) and its V2 notification verifier, on top of core, with every operation `beta`. Fawry goes first because it is the most unusual gateway: a plain hash with the key appended instead of an HMAC, failures inside HTTP 200 responses, and a `reference` result instead of a redirect.
+
+**Constraint:** Fawry's official portal could not be reached during research or again on 8 December 2026 (every page reset the connection), so [fawry.md](../specifications/gateways/fawry.md) is Secondary throughout and there is **no gateway-provided test vector**. Under the CLAUDE.md rule, each signature is tested against values written from fawry.md and against the independent `@bawabajs/testing` signer, every capability is `beta`, and the gap is recorded in the register (FWY-12).
+
+### 6.1 How the day runs
+
+The same rules as Day 2 (4.2), on the branch `feat/fawry`. Only what fawry.md states goes into code; anything it marks Uncertain is left out or kept behind `beta`.
+
+### 6.2 Day-4 commit plan
+
+| # | Commit | Contents | Tests (written first) |
+|---|---|---|---|
+| 1 | `docs: plan Day 4 (Fawry)` | This section; the Day 3 ticks | — |
+| 2 | `feat(core): refuse to run with secret keys in a browser` | `assertServerRuntime(gateway)` in `src/runtime.ts`: a `ConfigError` when a DOM `document` exists (PRODUCT_SPECIFICATIONS §1) | Throws with a fake `document`; passes without one |
+| 3 | `feat(testing): add the Fawry test signer` | `@bawabajs/testing/fawry`: `fawrySignature(parts, secureKey)` and `signFawryNotification(fields, secureKey)`, written from fawry.md §4 without importing the client | The signed string for a paid notification, written out by hand; amounts written with 2 decimals; a missing `paymentRefrenceNumber` signs as `""` |
+| 4 | `feat(fawry): add the request signatures` | `src/signature.ts`: exact 2-decimal amount formatting (no rounding) and the four request recipes of fawry.md §3 | Each recipe against `sha256` of the concatenation written out in the test; amounts with more than 2 decimals, negative or non-finite rejected |
+| 5 | `feat(fawry): add the V2 notification verifier` | `src/webhooks.ts`: `constructNotification` and `inspectNotification`; V1 (MD5) refused; unknown `orderStatus` fails closed; `signed` holds the seven signed fields | Requests signed by the testing signer; each signed field changed; V1; `inspect` never throws or reveals the key |
+| 6 | `feat(fawry): add the client` | `src/client.ts`: config and hosts, capabilities, `charges.create`, `payments.status`, `refunds.create`, `orders.cancelUnpaid`, `request()`; failures inside a 200; idempotency; redaction; card fields refused | A fake `fetch` checks each request (path, body, signature); every `statusCode` case; beta gate; idempotency replay |
+| 7 | `test(fawry): run the conformance suite and enforce coverage` | `test/conformance.test.ts`; 100% thresholds for `packages/fawry/src` | — |
+| 8 | `feat(tools): re-sign Fawry fixtures` | `SIGNERS.fawry` in `tools/fixtures/signers.ts`, built on the testing signer | A scrubbed notification is re-signed and verifies |
+| 9 | `docs: record Day 4 decisions` | fawry.md, PRODUCT_SPECIFICATIONS §5, TECHNICAL_SPECIFICATIONS, the register (FWY-12), changesets | — |
+
+### 6.3 Decisions to settle during the day
+
+Record them in commit 9. All are Proposals until a sandbox confirms them.
+
+- **Every capability is `beta`.** Only the `PAYATFAWRY` payment method is declared; cards and wallets stay unsupported until FWY-08 settles a flow without raw card data. Hosted checkout (`payments/init`, Uncertain) and capture are left out.
+- **Failures inside a 200:** an `ApiError` subclass carrying the HTTP status and the raw body (`9901` and `9919` → `AuthenticationError`, any other code → `BadRequestError`). Because the status is not a 4xx, the idempotency claim **stays held**: Fawry's codes are Secondary, and `9946` (duplicate reference) means an earlier charge may exist.
+- **Amounts:** native calls take Fawry's own JSON numbers; signatures write them with exactly 2 decimals, and an amount that needs rounding is refused before sending.
+- **V1 notifications** are recognised by a 32-hex-character (MD5-length) `messageSignature` and refused with a clear message.
+- **Mobile numbers** (`+20…` → `01…`) are converted by the facade (Day 11), not the native client, which sends wire values as given.
+- **`language`** has no default (FWY-11): it is sent only when configured.
+
+### 6.4 In parallel (the lead)
+
+- Chase Fawry for staging access, and try the official portal from a browser; if it opens, save the server-API pages for the next session.
+- Register the receiver in the Paymob and Kashier test accounts (5.5).
+
+### 6.5 Day-4 definition of done
+
 - [ ] The PR is merged into `main` with CI green on every check.
-- [ ] Core exports idempotency, capabilities, webhook input helpers and redaction, and `@bawabajs/core/conformance` runs; still zero dependencies and no Node built-ins.
-- [ ] A 5xx on a mutation is proven to keep the idempotency claim (Milestone 1 acceptance).
-- [ ] The receiver is deployed and has captured at least one sandbox callback *(the lead)*.
+- [ ] `@bawabajs/fawry` passes the conformance suite with 100% coverage, and every operation is `beta`.
+- [ ] Every signature test names its source (fawry.md section or the testing signer), and FWY-12 records that no gateway-provided vector exists.
 - [ ] `/code-review` has been run on the PR, and its findings are fixed or explained.
 
-## 6. Milestones
+## 7. Milestones
 
 The milestones define what each stage must achieve. The two-week schedule compresses Milestones 1–3 into days 1–12. Milestone 0 runs throughout and continues after day 14, and Milestone 4 follows day 14.
 
@@ -341,7 +388,7 @@ Milestone 0 decides **what ships as `supported` and what ships as `beta`**.
 | Tasks | `@bawabajs/express`, `@bawabajs/nestjs` (a module with a raw-body-aware webhook guard) and `@bawabajs/next` (route-handler helpers); runnable examples; a docs site (Astro Starlight or VitePress); issue templates; outreach to each gateway's developer relations and to developer communities in Egypt and the Gulf |
 | Candidates | Paymob subscriptions and QuickLinks; Kashier payment links and saved cards; more gateways by demand (MyFatoorah, Moyasar, HyperPay, Checkout.com); a facade-only `@bawabajs/stripe` |
 
-## 7. After day 14: the path to 1.0
+## 8. After day 14: the path to 1.0
 
 1. **Keep validating:** as each sandbox arrives, capture callbacks, add fixtures and lift `beta` flags in patch releases.
 2. **Track proof publicly:** keep the public status table and the validation log current.
@@ -350,9 +397,9 @@ Milestone 0 decides **what ships as `supported` and what ships as `beta`**.
 
 There is no fixed date: 1.0 waits on the slowest gateway's onboarding and on the review.
 
-## 8. Team
+## 9. Team
 
-### 8.1 Roles
+### 9.1 Roles
 
 The lead holds every role until others join.
 
@@ -371,16 +418,16 @@ The ownership areas follow the signature families, so shared helpers are written
 
 After day 14, the new developers' main work is **validation and hardening** (capturing callbacks, lifting `beta` flags, adapters, docs), not first drafts.
 
-### 8.2 Working rules
+### 9.2 Working rules
 
 - **`CODEOWNERS`:** each gateway package has an owner and a second reviewer from another track. No verifier change merges with only its author's approval.
 - **`CONTRIBUTING.md`:** contributions are licensed under MIT; the fixture-scrubbing rules; a DCO sign-off (`git commit -s`); and Conventional Commit messages (`feat(paymob): …`). There is no separate contributor licence agreement.
 - **Credentials:** nobody keeps gateway credentials on a personal machine longer than needed. CI secrets are the source of truth.
 - **Coordination:** a short weekly call, plus a GitHub Project board with one column per milestone, showing blocked sandbox requests.
 
-## 9. Prerequisites besides code
+## 10. Prerequisites besides code
 
-### 9.1 Gateway accounts
+### 10.1 Gateway accounts
 
 | Gateway | How test access is obtained | What may be needed |
 |---|---|---|
@@ -407,7 +454,7 @@ After day 14, the new developers' main work is **validation and hardening** (cap
   - at least one 3-decimal currency account (KWD or BHD).
 - **Documentation packs:** official Postman collections or PDFs, wherever the public pages are incomplete (Fawry's portal, PayTabs' region page).
 
-### 9.2 Legal and policy
+### 10.2 Legal and policy
 
 - **Licence: MIT** (decided 17 November 2026):
   - it is short, permissive and the most familiar licence on npm;
@@ -431,7 +478,7 @@ After day 14, the new developers' main work is **validation and hardening** (cap
   - sandboxes only;
   - contract tests never use live keys.
 
-### 9.3 Budget
+### 10.3 Budget
 
 | Item | Cost |
 |---|---|
@@ -441,9 +488,9 @@ After day 14, the new developers' main work is **validation and hardening** (cap
 | Domain for the docs site | About US$10–20 a year |
 | Security review | Free from a trusted volunteer; otherwise a paid review before 1.0 |
 
-## 10. Decisions
+## 11. Decisions
 
-### 10.1 Settled
+### 11.1 Settled
 
 | ID | Decision | Date |
 |---|---|---|
@@ -459,20 +506,20 @@ After day 14, the new developers' main work is **validation and hardening** (cap
 | D6 | Licence: **MIT** (9.2) | 17 Nov 2026 |
 | D8 | npm scope: **`@bawabajs`**, because another account holds `bawaba`. The unscoped facade stays `bawaba`. | 18 Nov 2026 |
 
-### 10.2 Proposed, awaiting confirmation
+### 11.2 Proposed, awaiting confirmation
 
 | ID | Decision | Recommendation |
 |---|---|---|
 | — | Gateway account holder | **The lead as an individual, under a project email** (9.1) |
 | D7 | Reserve npm names with `0.0.0` placeholders | **Yes, if** spike B2 confirms trusted publishing needs an existing package |
 
-### 10.3 Open
+### 11.3 Open
 
 1. **Partner programs:** whether to approach each gateway's partner program now. Recommended: yes, together with the sandbox requests.
 2. **Kashier's primary flow** (hosted page or Payment Sessions). Decide from the validation results.
 3. **Tap:** a native client (current plan) or a wrapper of the official SDK. Revisit in Milestone 4.
 
-## 11. Risks
+## 12. Risks
 
 | # | Risk | Mitigation |
 |---|---|---|
