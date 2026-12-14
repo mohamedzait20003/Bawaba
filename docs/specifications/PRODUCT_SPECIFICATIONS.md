@@ -1,6 +1,6 @@
 # Bawaba: product specifications
 
-*Last updated 19 November 2026. Status: Proposal, except where a section says it is implemented. `@bawabajs/core` and the `@bawabajs/testing` skeleton exist (Days 2–3); the gateway clients and the facade don't yet, so their APIs are design targets and the examples are illustrative.*
+*Last updated 14 December 2026. Status: Proposal, except where a section says it is implemented. `@bawabajs/core` and the `@bawabajs/testing` skeleton exist (Days 2–3), and `@bawabajs/fawry` exists with every operation `beta` (Day 4); the other gateway clients and the facade don't yet, so their APIs are design targets and the examples are illustrative.*
 
 This document describes Bawaba **as developers will use it**: packages, configuration, the facade API, the gateway-native clients, errors, webhooks and the guarantees the SDK makes. The requirements behind it are in [PRODUCT_REQUIREMENTS.md](../requirements/PRODUCT_REQUIREMENTS.md). The internals and the verified gateway facts are in [TECHNICAL_SPECIFICATIONS.md](TECHNICAL_SPECIFICATIONS.md).
 
@@ -24,7 +24,7 @@ This document describes Bawaba **as developers will use it**: packages, configur
 
 - **Install** `bawaba` to use several gateways through one API, or a single `@bawabajs/<gateway>` to use one gateway with its own field names.
 - **Bundle size:** `npm install bawaba` installs all seven (dependency-free) clients, but an app bundles only the gateway subpaths it imports.
-- **Runtime:** Node `>=22.12`, Bun, Deno, Cloudflare Workers and Vercel Edge, with ESM and CommonJS builds. Server-side only: clients refuse to start with secret keys in a browser-like environment.
+- **Runtime:** Node `>=22.12`, Bun, Deno, Cloudflare Workers and Vercel Edge, with ESM and CommonJS builds. Server-side only: clients refuse to start with secret keys in a browser-like environment (`assertServerRuntime` in core throws `ConfigError` when a DOM `document` exists).
 
 Every package README and description carries this notice: *"Unofficial. Not affiliated with Paymob, Kashier, Fawry, Geidea, PayTabs, Amazon Payment Services or Tap Payments."*
 
@@ -301,7 +301,7 @@ Only operations backed by the gateway's documentation are listed. Anything uncon
 |---|---|
 | `@bawabajs/paymob` | `intentions.create/update`; `checkout.url()`; `transactions.retrieve/retrieveByOrderId/retrieveByMerchantOrderId/refund/void/capture`; `webhooks.constructEvent/constructRedirect/constructSubscriptionEvent`. Regions EG, SA, AE and OM, with overrides. Both auth modes, with a single-flight token cache. |
 | `@bawabajs/kashier` | `checkout.hostedPageUrl()` (signed hosted page) and/or `sessions.create/retrieve` (the primary path is decided during validation); `transactions.list/retrieve`; `orders.refund/void/capture` (after the paths are confirmed); `webhooks.constructEvent`; `redirects.verify`. Test and live host selection. |
-| `@bawabajs/fawry` | `charges.create` (card, wallet, PayAtFawry reference); `payments.status`; `refunds.create`; `orders.cancelUnpaid`; `webhooks.constructNotification` (V2 only; V1 MD5 notifications are rejected with a clear message). Staging and production selection. |
+| `@bawabajs/fawry` | **Built on Day 4, every operation `beta`:** `charges.create` (`PAYATFAWRY` only; cards and wallets wait for a flow without raw card data, FWY-08); `payments.status`; `refunds.create`; `orders.cancelUnpaid`; `webhooks.constructNotification` and `webhooks.inspectNotification` (V2 only; V1 MD5 notifications are rejected with a clear message). Staging and production selection, with a `baseUrl` override. Hosted checkout and capture are unsupported. |
 | `@bawabajs/geidea` | `sessions.create` (`Pay`, `PreAuthorize`, `AuthorizeCapture`); `checkout.scriptUrl()` per region; `orders.retrieve`; `orders.refund/capture/void`; `webhooks.constructCallback`. Regions EG, SA and AE. |
 | `@bawabajs/paytabs` | `payments.request` (`sale` or `auth`; returns `redirect_url`); `transactions.query` (by `tran_ref` or `cart_id`); `transactions.refund/capture/void`; `webhooks.constructIpn` (raw-body HMAC); `redirects.verify` (the return POST). Region selection, with an explicit host override until the official host list is confirmed. |
 | `@bawabajs/payfort` | `checkout.formFields()` (signed `paymentPage` form for `PURCHASE` and `AUTHORIZATION`); `payments.checkStatus`; `payments.capture/voidAuthorization/refund`; `webhooks.constructFeedback` (direct and notification feedback). Configurable SHA type; sandbox and production selection. |
@@ -313,7 +313,7 @@ Only operations backed by the gateway's documentation are listed. Anything uncon
 |---|---|---|
 | Paymob | `secretKey`, `apiKey`, `publicKey`, `hmacSecret` | `region: "EG" \| "SA" \| "AE" \| "OM"`; `integrationIds` |
 | Kashier | `merchantId`, `secretKey`, `apiKey`, `paymentApiKey` (the key that signs webhooks and the hosted-page URL; whether it is the same as `apiKey` is Uncertain) | `mode: "test" \| "live"` |
-| Fawry | `merchantCode`, `secureKey` | `mode: "staging" \| "production"` |
+| Fawry | `merchantCode`, `secureKey` | `mode: "staging" \| "production"`; `language` (sent only when set; values Uncertain) |
 | Geidea | `publicKey`, `apiPassword` | `region: "EG" \| "SA" \| "AE"` |
 | PayTabs | `serverKey`, `profileId` | `region` (the key is bound to one region); `host` override |
 | Amazon Payment Services | `merchantIdentifier`, `accessCode`, `requestPhrase`, `responsePhrase` | `shaType` (the docs conflict on the allowed values); `mode: "sandbox" \| "production"` |
@@ -371,6 +371,6 @@ const page = await paytabs.payments.request({
 ## 8. `@bawabajs/testing`
 
 - **Fixtures:** scrubbed callbacks and responses for each gateway. Each says whether it came from a real sandbox (`source: "sandbox"`) or was written from the docs (`source: "synthetic"`). `parseFixture` reads and checks one, and `fixtureRequest` gives the request to pass to a verifier.
-- **Test signers** for each gateway, to build valid signed callbacks in the application's own tests. They are written independently of the clients, so a misreading of the docs in one doesn't hide in the other. Each arrives on its gateway's build day.
+- **Test signers** for each gateway, to build valid signed callbacks in the application's own tests. They are written independently of the clients, so a misreading of the docs in one doesn't hide in the other. Each arrives on its gateway's build day, as a subpath: `@bawabajs/testing/fawry` (`signFawryNotification`, `fawrySignature`, `fawryNotificationSignedString`) exists since Day 4.
 - **HTTP helpers:** `fakeFetch(...)` answers each request with the next scripted response or error, records every call, and rejects any request that wasn't scripted, so an unexpected retry fails the test. `jsonResponse` and `webhookRequest` build responses and raw webhook requests.
 - **No secrets needed:** everything works with test secrets.
