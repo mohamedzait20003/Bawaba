@@ -69,7 +69,7 @@ export interface FawryChargeParams {
   readonly merchantRefNum: string;
   readonly paymentMethod: string;
   readonly amount: number;
-  readonly customerProfileId?: string;
+  readonly customerProfileId?: string | null;
   readonly customerName?: string;
   readonly customerMobile?: string;
   readonly customerEmail?: string;
@@ -83,7 +83,7 @@ export interface FawryChargeParams {
 export interface FawryRefundParams {
   readonly referenceNumber: string;
   readonly refundAmount: number;
-  readonly reason?: string;
+  readonly reason?: string | null;
   readonly [field: string]: unknown;
 }
 
@@ -102,6 +102,7 @@ const STATUS_PATH = "/ECommerceWeb/Fawry/payments/status/v2";
 const REFUND_PATH = "/ECommerceWeb/Fawry/payments/refund";
 const CANCEL_PATH = "/ECommerceWeb/api/orders/cancel-unpaid-order";
 const CARD_KEY_PARTS = ["cardnumber", "cardno", "cvv", "cvc"];
+const NUMERIC_CODE = /^\d{1,6}$/;
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -129,20 +130,50 @@ function assertConfig(config: FawryConfig): void {
   }
 }
 
-// No method accepts raw card data, and the client sets merchantCode and signature itself.
+function normalizeName(name: string): string {
+  return name.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
+}
+
+// "pan" counts only as a whole word (PAN, cardPan, card_pan), so names such as "company" pass.
+function isCardKey(name: string): boolean {
+  const normalized = normalizeName(name);
+  const words = name
+    .replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+
+  return words.includes("pan") || CARD_KEY_PARTS.some((part) => normalized.includes(part));
+}
+
+// Every depth is checked: card data inside chargeItems or any nested object is refused too.
+function assertNoCardData(value: unknown, seen: Set<object>): void {
+  if (typeof value !== "object" || value === null || seen.has(value)) {
+    return;
+  }
+
+  seen.add(value);
+
+  for (const [name, item] of Object.entries(value)) {
+    if (isCardKey(name)) {
+      throw new InvalidArgumentError(`Bawaba never sends raw card data: remove "${name}"`, { gateway: GATEWAY });
+    }
+
+    assertNoCardData(item, seen);
+  }
+}
+
+// No method accepts raw card data, and the client sets merchantCode and signature itself, whatever their spelling.
 function assertParams(params: unknown, required: readonly string[], reserved: readonly string[]): asserts params is Readonly<Record<string, unknown>> {
   if (!isRecord(params)) {
     throw new InvalidArgumentError("The Fawry parameters must be an object", { gateway: GATEWAY });
   }
 
+  assertNoCardData(params, new Set());
+
+  const reservedNames = new Set(reserved.map(normalizeName));
+
   for (const name of Object.keys(params)) {
-    const normalized = name.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
-
-    if (normalized === "pan" || CARD_KEY_PARTS.some((part) => normalized.includes(part))) {
-      throw new InvalidArgumentError(`Bawaba never sends raw card data: remove "${name}"`, { gateway: GATEWAY });
-    }
-
-    if (reserved.includes(name)) {
+    if (reservedNames.has(normalizeName(name))) {
       throw new InvalidArgumentError(`"${name}" is set by the client from its configuration`, { gateway: GATEWAY });
     }
   }
@@ -192,7 +223,9 @@ function checkResponse(response: HttpResponse, spec: RequestSpec): FawryResponse
     throw new GatewayServerError(`${GATEWAY} returned a response without a statusCode`, options);
   }
 
-  const message = `${GATEWAY} returned statusCode ${code} for ${spec.operation}`;
+  // The body's text stays in raw: only a short numeric code goes into the message (TECHNICAL_SPECIFICATIONS §3.9).
+  const shown = NUMERIC_CODE.test(code) ? `statusCode ${code}` : "an unexpected statusCode";
+  const message = `${GATEWAY} returned ${shown} for ${spec.operation}`;
 
   throw AUTHENTICATION_CODES.has(code) ? new AuthenticationError(message, options) : new BadRequestError(message, options);
 }
@@ -274,10 +307,12 @@ export class Fawry {
     return checkResponse(await request(this.#http, spec), spec);
   }
 
-  #mutate(spec: RequestSpec, params: unknown, options: FawryCallOptions | undefined): Promise<FawryResponse> {
-    const call = { store: this.#store, key: options?.idempotencyKey, gateway: GATEWAY, operation: spec.operation, params, ...withSignal(options) };
+  // The fingerprint covers the unsigned body, merchantCode included, so clients for two merchants sharing a store
+  // never replay each other's results.
+  #mutate(spec: RequestSpec, unsigned: unknown, options: FawryCallOptions | undefined): Promise<FawryResponse> {
+    const call = { store: this.#store, key: options?.idempotencyKey, gateway: GATEWAY, operation: spec.operation, params: unsigned, ...withSignal(options) };
 
-    return runIdempotent(call, () => this.#send(spec));
+    return runIdempotent(call, () => this.#send({ ...spec, ...withSignal(options) }));
   }
 
   async #createCharge(params: FawryChargeParams, options: FawryCallOptions | undefined): Promise<FawryResponse> {
@@ -286,18 +321,18 @@ export class Fawry {
     this.#assert(`paymentMethod.${params.paymentMethod}`);
 
     const language = params.language ?? this.#language;
-    const signature = await chargeSignature({ ...params, merchantCode: this.#merchantCode }, this.#secureKey);
-    const json = { ...params, merchantCode: this.#merchantCode, ...(language === undefined ? {} : { language }), signature };
+    const unsigned = { ...params, merchantCode: this.#merchantCode, ...(language === undefined ? {} : { language }) };
+    const signature = await chargeSignature(unsigned, this.#secureKey);
     const spec: RequestSpec = {
       method: "POST",
       path: CHARGE_PATH,
       kind: "mutation",
       operation: "charges.create",
       merchantReference: params.merchantRefNum,
-      json,
+      json: { ...unsigned, signature },
     };
 
-    return this.#mutate({ ...spec, ...withSignal(options) }, params, options);
+    return this.#mutate(spec, unsigned, options);
   }
 
   async #status(merchantRefNumber: string, options: FawryReadOptions | undefined): Promise<FawryResponse> {
@@ -325,10 +360,18 @@ export class Fawry {
     this.#assert("refunds.create");
     assertParams(params, ["referenceNumber"], ["merchantCode", "signature"]);
 
-    const signature = await refundSignature({ ...params, merchantCode: this.#merchantCode }, this.#secureKey);
-    const json = { ...params, merchantCode: this.#merchantCode, signature };
+    const unsigned = { ...params, merchantCode: this.#merchantCode };
+    const signature = await refundSignature(unsigned, this.#secureKey);
+    const spec: RequestSpec = {
+      method: "POST",
+      path: REFUND_PATH,
+      kind: "mutation",
+      operation: "refunds.create",
+      merchantReference: params.referenceNumber,
+      json: { ...unsigned, signature },
+    };
 
-    return this.#mutate({ method: "POST", path: REFUND_PATH, kind: "mutation", operation: "refunds.create", json, ...withSignal(options) }, params, options);
+    return this.#mutate(spec, unsigned, options);
   }
 
   async #cancelUnpaid(params: FawryCancelParams, options: FawryCallOptions | undefined): Promise<FawryResponse> {
@@ -337,14 +380,18 @@ export class Fawry {
 
     const lang = params.lang ?? this.#language;
     const withLang = lang === undefined ? {} : { lang };
+    const unsigned = { ...params, merchantAccount: this.#merchantCode, ...withLang };
     const signature = await cancelSignature({ merchantAccount: this.#merchantCode, orderRefNo: params.orderRefNo, ...withLang }, this.#secureKey);
-    const json = { ...params, merchantAccount: this.#merchantCode, ...withLang, signature };
+    const spec: RequestSpec = {
+      method: "POST",
+      path: CANCEL_PATH,
+      kind: "mutation",
+      operation: "orders.cancelUnpaid",
+      merchantReference: params.orderRefNo,
+      json: { ...unsigned, signature },
+    };
 
-    return this.#mutate(
-      { method: "POST", path: CANCEL_PATH, kind: "mutation", operation: "orders.cancelUnpaid", json, ...withSignal(options) },
-      params,
-      options,
-    );
+    return this.#mutate(spec, unsigned, options);
   }
 }
 

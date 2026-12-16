@@ -1,19 +1,32 @@
 import { fromDecimalString, InvalidArgumentError, sha256, toDecimalString } from "@bawabajs/core";
+import { GATEWAY } from "./constants.js";
 
-export type SignedField = string | number | undefined;
+export type SignedField = string | number | null | undefined;
 
-// Fawry writes amounts in signatures with exactly 2 decimals (250 → "250.00"). Nothing is rounded:
-// an amount that would need rounding, a negative amount or a non-finite one is refused.
-export function formatAmount(amount: number | string): string {
-  if (typeof amount === "number" && !Number.isFinite(amount)) {
-    throw new InvalidArgumentError("A Fawry amount must be a finite number");
+const LEADING_ZERO = /^0\d/;
+
+// Fawry writes amounts in signatures with exactly 2 decimals (250 → "250.00"). Nothing is rounded: an amount that
+// would need rounding, a negative or non-finite one, or a string with leading zeros ("0250") is refused.
+export function formatAmount(amount: unknown, name?: string): string {
+  const label = `The Fawry ${name ?? "amount"}`;
+
+  if (!(typeof amount === "string" || (typeof amount === "number" && Number.isFinite(amount)))) {
+    throw new InvalidArgumentError(`${label} must be a finite number`, { gateway: GATEWAY });
   }
 
-  return toDecimalString(fromDecimalString(String(amount), "EGP"));
+  if (typeof amount === "string" && LEADING_ZERO.test(amount)) {
+    throw new InvalidArgumentError(`${label} must not have leading zeros`, { gateway: GATEWAY });
+  }
+
+  try {
+    return toDecimalString(fromDecimalString(String(amount), "EGP"));
+  } catch (error) {
+    throw new InvalidArgumentError(`${label} is not valid: ${(error as Error).message}`, { gateway: GATEWAY, cause: error });
+  }
 }
 
 function field(value: SignedField): string {
-  return value === undefined ? "" : String(value);
+  return value === undefined || value === null ? "" : String(value);
 }
 
 export function signFields(fields: readonly SignedField[], secureKey: string): Promise<string> {
@@ -23,7 +36,7 @@ export function signFields(fields: readonly SignedField[], secureKey: string): P
 export interface ChargeSignatureFields {
   readonly merchantCode: string;
   readonly merchantRefNum: string;
-  readonly customerProfileId?: string;
+  readonly customerProfileId?: string | null;
   readonly paymentMethod: string;
   readonly amount: number;
 }
@@ -31,7 +44,7 @@ export interface ChargeSignatureFields {
 export function chargeSignature(fields: ChargeSignatureFields, secureKey: string): Promise<string> {
   const { merchantCode, merchantRefNum, customerProfileId, paymentMethod, amount } = fields;
 
-  return signFields([merchantCode, merchantRefNum, customerProfileId, paymentMethod, formatAmount(amount)], secureKey);
+  return signFields([merchantCode, merchantRefNum, customerProfileId, paymentMethod, formatAmount(amount, "amount")], secureKey);
 }
 
 export function statusSignature(merchantCode: string, merchantRefNumber: string, secureKey: string): Promise<string> {
@@ -42,11 +55,11 @@ export interface RefundSignatureFields {
   readonly merchantCode: string;
   readonly referenceNumber: string;
   readonly refundAmount: number;
-  readonly reason?: string;
+  readonly reason?: string | null;
 }
 
 export function refundSignature(fields: RefundSignatureFields, secureKey: string): Promise<string> {
-  return signFields([fields.merchantCode, fields.referenceNumber, formatAmount(fields.refundAmount), fields.reason], secureKey);
+  return signFields([fields.merchantCode, fields.referenceNumber, formatAmount(fields.refundAmount, "refundAmount"), fields.reason], secureKey);
 }
 
 export interface CancelSignatureFields {

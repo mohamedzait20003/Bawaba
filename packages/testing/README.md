@@ -11,7 +11,7 @@ Test helpers for [Bawaba](../../README.md) gateway clients and for your own test
 - `parseFixture(json)` and `fixtureRequest(fixture)`: read and check a fixture in the [fixtures/README.md](../../fixtures/README.md) format.
 
 Independent test signers, written from each gateway's spec without importing its client:
-- `@bawabajs/testing/fawry`: `signFawryNotification(fields, secureKey)` builds a V2 server notification with its `messageSignature`; `fawrySignature` and `fawryNotificationSignedString` expose the recipe. The recipe is Secondary (Fawry's portal was unreachable), so a test that passes proves a reading of the docs, not Fawry's behaviour.
+- `@bawabajs/testing/fawry`: `signFawryNotification(fields, secureKey)` builds a V2 server notification with its `messageSignature`; `fawrySignature` and `fawryNotificationSignedString` expose the recipe; `fawryChargeSignature`, `fawryStatusSignature`, `fawryRefundSignature` and `fawryCancelSignature` sign requests. They refuse the values the Fawry verifier refuses. The recipes are Secondary (Fawry's portal was unreachable), so a test that passes proves a reading of the docs, not Fawry's behaviour.
 
 Scrubbed fixtures and the other gateways' signers arrive on each gateway's build day.
 
