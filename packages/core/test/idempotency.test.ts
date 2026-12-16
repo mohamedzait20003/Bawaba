@@ -274,6 +274,23 @@ describe("runIdempotent", () => {
     expect(await runIdempotent({ ...call(store), signal: new AbortController().signal }, send)).toBe("x");
   });
 
+  it("releases the claim and sends nothing when the signal aborts while the key is being claimed", async () => {
+    const store = new MemoryIdempotencyStore();
+    const controller = new AbortController();
+    const reason = new DOMException("aborted", "AbortError");
+    const claim = store.claim.bind(store);
+    vi.spyOn(store, "claim").mockImplementation(async (key, fingerprint) => {
+      const result = await claim(key, fingerprint);
+      controller.abort(reason);
+      return result;
+    });
+    const send = vi.fn(async () => "x");
+
+    await expect(runIdempotent({ ...call(store), signal: controller.signal }, send)).rejects.toBe(reason);
+    expect(send).not.toHaveBeenCalled();
+    expect(await store.get("refund:order_1")).toBeUndefined();
+  });
+
   it.each(["", "k".repeat(MAX_IDEMPOTENCY_KEY_LENGTH + 1), 42 as unknown as string])("rejects the key %j before claiming", async (key) => {
     const store = new MemoryIdempotencyStore();
     const send = vi.fn(async () => "x");

@@ -36,7 +36,7 @@ This file is the source of truth for `@bawabajs/fawry`. When a sandbox or the of
 
 ## 3. Operations and request signatures
 
-Every signature is `sha256Hex(concat(fields) + secureKey)`. Undefined fields become `""`, and amounts are always written to **2 dp** (`250` → `"250.00"`).
+Every signature is `sha256Hex(concat(fields) + secureKey)`. Missing and `null` fields become `""`, and amounts are always written to **2 dp** (`250` → `"250.00"`). An amount that would need rounding, or a string amount with leading zeros (`"0250"`), is refused rather than reinterpreted (Proposal, Day 4).
 
 | Client method | HTTP | Signed fields, in order | Kind | Label |
 |---|---|---|---|---|
@@ -62,9 +62,12 @@ The client maps these to `ApiError` subclasses that carry the HTTP status and ke
 A mutation response without a readable `statusCode` (not JSON, empty, or missing the field) throws `OutcomeUnknownError`, with a `GatewayServerError` as its cause; on a read it throws `GatewayServerError`.
 
 **Client rules (Proposal, Day 4):**
-- `merchantCode` (`merchantAccount` for cancel) and `signature` are set by the client; passing them is refused.
-- Any parameter that looks like card data (`cardNumber`, `cvv`, `pan`, …) is refused: no method sends raw card data.
+- `merchantCode` (`merchantAccount` for cancel) and `signature` are set by the client; passing them is refused in any spelling (`MerchantCode`, `merchant_code`).
+- Any parameter that looks like card data (`cardNumber`, `cvv`, `cvc`, a `pan` word such as `cardPan`, …) is refused at every depth, including nested objects and `chargeItems`: no method sends raw card data.
 - Unknown fields pass through untouched.
+- The idempotency fingerprint covers the unsigned body, so it includes `merchantCode` and the language sent.
+- Every mutation sets `merchantReference` on an `OutcomeUnknownError`: `merchantRefNum` (charge), `referenceNumber` (refund) or `orderRefNo` (cancel).
+- An error message shows the `statusCode` only when it is a short number; anything else stays in `raw`.
 - `language` / `lang` are sent only when configured or passed (FWY-11).
 - The mobile conversion (`+20…` → `01…`) belongs to the facade (Day 11); the native client sends `customerMobile` as given.
 
@@ -80,7 +83,8 @@ A mutation response without a readable `statusCode` (not JSON, empty, or missing
   ```
 
   The JSON carries `250`, but the signature uses `250.00`. Rule 2 still applies: verify from the raw body, and reformat the amounts exactly as the recipe says.
-- **Values in the signed string (Proposal, Day 4):** a missing or `null` field signs as `""`; strings as received; other numbers only when they are safe integers; anything else (objects, booleans, unsafe integers, amounts that would need rounding) fails closed.
+- **Values in the signed string (Proposal, Day 4):** a missing or `null` field signs as `""`; strings as received; other numbers only when they are safe integers; anything else (objects, booleans, unsafe integers, amounts that would need rounding, amount strings with leading zeros) fails closed. The `@bawabajs/testing/fawry` signer refuses the same values.
+- **`inspectNotification`** never throws, and reports nothing as valid without `allowBeta: true`, like `constructNotification`.
 - **`signed` fields:** the seven fields above. Everything else (customer data, fees, items, times) is untrusted.
 - **Event type:** `orderStatus` must be one of the §5 values, even on a validly signed notification; a missing or unknown one fails closed.
 - **V1 notifications** use MD5 and a different format. **Reject them** with a clear message. Since the V1 format isn't documented here, the verifier recognises one by its 32-hex-character (MD5-length) `messageSignature` (Proposal, Day 4).
@@ -120,7 +124,7 @@ The payment-method values `PAYATFAWRY`, `CARD`, `MWALLET`, `VALU` and `CASHONDEL
 
 - **Needed:** a documented example of each request signature and a real V2 notification (paid, expired, refunded), with the expected `messageSignature`.
 - **Available now:** none official. Sarraf's Fawry fixtures and the `appssquare/payment-validator` recipe are synthetic or third-party. They can be used to cross-check our reading of the recipe, never as proof.
-- **What the Day 4 tests use (FWY-12):** request signatures are checked against SHA-256 of the concatenation written out by hand from §3, and the verifier against `@bawabajs/testing/fawry`, an independent signer written from §4. Both prove our reading of this file only. When a gateway-provided example or a sandbox notification arrives, add it as a test first.
+- **What the Day 4 tests use (FWY-12):** request signatures are checked against the `@bawabajs/testing/fawry` request signers (`fawryChargeSignature`, `fawryStatusSignature`, `fawryRefundSignature`, `fawryCancelSignature`), written from §3, whose own tests use the concatenation written out by hand. The verifier is checked against `signFawryNotification`, written from §4. All of them prove our reading of this file only. When a gateway-provided example or a sandbox notification arrives, add it as a test first.
 
 ## 8. Open questions
 
@@ -153,6 +157,7 @@ The payment-method values `PAYATFAWRY`, `CARD`, `MWALLET`, `VALU` and `CASHONDEL
 - **Amount formatting:** amounts in signatures are always 2 dp; the JSON uses numbers.
 - **Spelling:** `paymentRefrenceNumber` is Fawry's spelling.
 - **HTTP 200 doesn't mean success:** check `statusCode`.
+- **No separator between signed fields:** the notification signature can't tell where one field ends and the next begins. `fawryRefNumber: "9990002222", merchantRefNumber: "8731"` and `"99900022228", "731"` sign the same string, so one genuine notification can be re-targeted to an order whose reference is a prefix or suffix of the original. Match on `fawryRefNumber` and confirm with a status query (the facade's `confirmWithStatusQuery` default is on, §6).
 
 ## 11. Sources
 

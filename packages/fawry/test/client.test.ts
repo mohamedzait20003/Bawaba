@@ -8,14 +8,14 @@ import {
   InvalidArgumentError,
   MemoryIdempotencyStore,
   OutcomeUnknownError,
-  sha256,
 } from "@bawabajs/core";
 import { FAWRY_CAPABILITIES, FAWRY_HOSTS, Fawry, type FawryConfig } from "@bawabajs/fawry";
 import { fakeFetch, jsonResponse, type ScriptedResponse } from "@bawabajs/testing";
-import { signFawryNotification } from "@bawabajs/testing/fawry";
+import { fawryCancelSignature, fawryChargeSignature, fawryRefundSignature, fawryStatusSignature, signFawryNotification } from "@bawabajs/testing/fawry";
 import { afterEach, describe, expect, it } from "vitest";
 
-// Paths, fields and recipes come from fawry.md §3 (Secondary); the expected signatures are written out by hand.
+// Paths, fields and recipes come from fawry.md §3 (Secondary); the expected signatures come from the independent
+// @bawabajs/testing/fawry signers.
 const KEY = "test_secure_key_do_not_use";
 const CHARGE_URL = "https://atfawry.fawrystaging.com/ECommerceWeb/Fawry/payments/charge";
 const OK = { statusCode: 200, statusDescription: "Operation done successfully" };
@@ -152,7 +152,7 @@ describe("charges.create", () => {
       ...CHARGE,
       merchantCode: "MC_TEST",
       language: "ar-eg",
-      signature: await sha256(`MC_TESTorder_8731cust_1PAYATFAWRY250.00${KEY}`),
+      signature: await fawryChargeSignature({ ...CHARGE, merchantCode: "MC_TEST" }, KEY),
     });
   });
 
@@ -170,8 +170,15 @@ describe("charges.create", () => {
     ["a card number", { cardNumber: "4111111111111111" }],
     ["a CVV", { cvv: "123" }],
     ["a PAN", { PAN: "4111111111111111" }],
+    ["a card PAN in camel case", { cardPan: "4111111111111111" }],
+    ["a nested card object", { card: { number: "4111111111111111", cvv: "123" } }],
+    ["a card number inside chargeItems", { chargeItems: [{ itemId: "1", price: 250, quantity: 1, cardNumber: "4111111111111111" }] }],
+    ["a CVV deep inside an array", { extra: [[{ meta: { CVC: "123" } }]] }],
     ["a merchantCode", { merchantCode: "OTHER" }],
+    ["a merchantCode spelled another way", { MerchantCode: "OTHER" }],
     ["a signature", { signature: "forged" }],
+    ["a signature spelled another way", { SIGNATURE: "forged" }],
+    ["a null amount", { amount: null as unknown as number }],
     ["no merchantRefNum", { merchantRefNum: "" }],
     ["an amount that needs rounding", { amount: 250.005 }],
     ["a negative amount", { amount: -1 }],
@@ -184,6 +191,39 @@ describe("charges.create", () => {
 
   it("refuses parameters that are not an object", async () => {
     await expect(client().fawry.charges.create(null as never)).rejects.toBeInstanceOf(InvalidArgumentError);
+  });
+
+  it("sends words that only contain pan, and survives a value that refers to itself", async () => {
+    const { fawry, fake } = client({}, jsonResponse(OK));
+    const meta: Record<string, unknown> = { company: "Acme", expansion: true };
+    meta.self = meta;
+
+    await expect(fawry.charges.create({ ...CHARGE, meta })).rejects.toThrow(/cycle|circular/i);
+    expect(fake.calls).toHaveLength(0);
+
+    delete meta.self;
+    await fawry.charges.create({ ...CHARGE, meta, panel: "a" });
+    expect(sentBody(fake)).toMatchObject({ meta: { company: "Acme" }, panel: "a" });
+  });
+
+  it("signs a null customerProfileId as an empty string, as Fawry receives null", async () => {
+    const { fawry, fake } = client({}, jsonResponse(OK));
+
+    await fawry.charges.create({ ...CHARGE, customerProfileId: null });
+
+    const { customerProfileId: _omitted, ...withoutProfile } = CHARGE;
+    expect(sentBody(fake).signature).toBe(await fawryChargeSignature({ ...withoutProfile, merchantCode: "MC_TEST" }, KEY));
+  });
+
+  it("never replays one merchant's result to another sharing the same store and key", async () => {
+    const store = new MemoryIdempotencyStore();
+    const first = client({ idempotencyStore: store }, jsonResponse({ ...OK, referenceNumber: "1" }));
+    const second = client({ merchantCode: "MC_OTHER", idempotencyStore: store }, jsonResponse({ ...OK, referenceNumber: "2" }));
+
+    await first.fawry.charges.create(CHARGE, { idempotencyKey: "charge:order_8731" });
+
+    await expect(second.fawry.charges.create(CHARGE, { idempotencyKey: "charge:order_8731" })).rejects.toMatchObject({ code: "idempotency_key_reused" });
+    expect(second.fake.calls).toHaveLength(0);
   });
 
   it("replays a completed call with the same idempotency key, without calling Fawry again", async () => {
@@ -216,6 +256,25 @@ describe("failures inside an HTTP 200 (fawry.md §3)", () => {
     expect(error).toBeInstanceOf(errorClass);
     expect(error).toMatchObject({ gateway: "fawry", status: 200, raw: body });
     expect(await store.get("k")).toMatchObject({ state: "held" });
+  });
+
+  it("keeps the body's text out of the message: only a short numeric code is shown", async () => {
+    const { fawry } = client({}, jsonResponse({ statusCode: 9946 }), jsonResponse({ statusCode: "customer 01000000001 is blocked" }));
+
+    await expect(fawry.charges.create(CHARGE)).rejects.toThrow("fawry returned statusCode 9946 for charges.create");
+
+    const error = (await fawry.charges.create(CHARGE).catch((thrown: unknown) => thrown)) as BadRequestError;
+    expect(error.message).toBe("fawry returned an unexpected statusCode for charges.create");
+    expect(error.raw).toEqual({ statusCode: "customer 01000000001 is blocked" });
+  });
+
+  it.each([
+    ["refunds.create", "9990002222", (fawry: Fawry) => fawry.refunds.create({ referenceNumber: "9990002222", refundAmount: 50 })],
+    ["orders.cancelUnpaid", "9990003333", (fawry: Fawry) => fawry.orders.cancelUnpaid({ orderRefNo: "9990003333" })],
+  ])("gives %s's unknown outcome the reference to reconcile with", async (operation, reference, call) => {
+    const { fawry } = client({}, jsonResponse({ referenceNumber: reference }));
+
+    await expect(call(fawry)).rejects.toMatchObject({ name: "OutcomeUnknownError", operation, merchantReference: reference });
   });
 
   it("accepts statusCode 200 as a number or a string", async () => {
@@ -259,7 +318,7 @@ describe("payments.status", () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({
       merchantCode: "MC_TEST",
       merchantRefNumber: "order 8731",
-      signature: await sha256(`MC_TESTorder 8731${KEY}`),
+      signature: await fawryStatusSignature({ merchantCode: "MC_TEST", merchantRefNumber: "order 8731" }, KEY),
     });
   });
 
@@ -285,7 +344,7 @@ describe("refunds.create", () => {
       refundAmount: 50,
       reason: "damaged",
       merchantCode: "MC_TEST",
-      signature: await sha256(`MC_TEST999000222250.00damaged${KEY}`),
+      signature: await fawryRefundSignature({ merchantCode: "MC_TEST", referenceNumber: "9990002222", refundAmount: 50, reason: "damaged" }, KEY),
     });
   });
 
@@ -306,9 +365,12 @@ describe("orders.cancelUnpaid", () => {
       orderRefNo: "9990002222",
       merchantAccount: "MC_TEST",
       lang: "en-gb",
-      signature: await sha256(`MC_TEST9990002222en-gb${KEY}`),
+      signature: await fawryCancelSignature({ merchantAccount: "MC_TEST", orderRefNo: "9990002222", lang: "en-gb" }, KEY),
     });
-    expect(sentBody(fake, 1)).toMatchObject({ lang: "ar-eg", signature: await sha256(`MC_TEST9990002222ar-eg${KEY}`) });
+    expect(sentBody(fake, 1)).toMatchObject({
+      lang: "ar-eg",
+      signature: await fawryCancelSignature({ merchantAccount: "MC_TEST", orderRefNo: "9990002222", lang: "ar-eg" }, KEY),
+    });
   });
 
   it("sends no lang when none is set, and refuses a merchantAccount from the caller", async () => {
@@ -316,7 +378,11 @@ describe("orders.cancelUnpaid", () => {
 
     await fawry.orders.cancelUnpaid({ orderRefNo: "9990002222" });
 
-    expect(sentBody(fake)).toEqual({ orderRefNo: "9990002222", merchantAccount: "MC_TEST", signature: await sha256(`MC_TEST9990002222${KEY}`) });
+    expect(sentBody(fake)).toEqual({
+      orderRefNo: "9990002222",
+      merchantAccount: "MC_TEST",
+      signature: await fawryCancelSignature({ merchantAccount: "MC_TEST", orderRefNo: "9990002222" }, KEY),
+    });
     await expect(fawry.orders.cancelUnpaid({ orderRefNo: "1", merchantAccount: "OTHER" })).rejects.toBeInstanceOf(InvalidArgumentError);
   });
 });

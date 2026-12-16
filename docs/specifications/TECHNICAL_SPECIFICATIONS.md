@@ -107,7 +107,8 @@ type ClaimResult =
 3. **`claim`** the key:
    - a different fingerprint, whether completed or held → `IdempotencyError` (`idempotency_key_reused`);
    - `completed` with the same fingerprint → return the stored result, without sending;
-   - `held` with the same fingerprint → `IdempotencyError` (`idempotency_outcome_unknown`).
+   - `held` with the same fingerprint → `IdempotencyError` (`idempotency_outcome_unknown`);
+   - `claimed`, but the `signal` aborted while claiming → `release`, then throw the abort reason (nothing was sent).
 4. **Send the request.**
 5. **Record the outcome:**
    - success → `complete`. If the store fails here, by rejecting or by throwing, the result is still returned (the payment happened) and the key stays held, which is the safe side;

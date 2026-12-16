@@ -275,6 +275,12 @@ export async function runIdempotent<T>(call: IdempotentCall, send: () => Promise
     return replay(call, claim, expected) as T;
   }
 
+  // An abort while claiming means nothing was sent, so the claim goes back.
+  if (call.signal?.aborted === true) {
+    await ignoreStoreFailure(() => call.store.release(key));
+    call.signal.throwIfAborted();
+  }
+
   let result: T;
 
   try {

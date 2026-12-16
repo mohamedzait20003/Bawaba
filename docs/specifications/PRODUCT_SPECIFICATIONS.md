@@ -24,7 +24,7 @@ This document describes Bawaba **as developers will use it**: packages, configur
 
 - **Install** `bawaba` to use several gateways through one API, or a single `@bawabajs/<gateway>` to use one gateway with its own field names.
 - **Bundle size:** `npm install bawaba` installs all seven (dependency-free) clients, but an app bundles only the gateway subpaths it imports.
-- **Runtime:** Node `>=22.12`, Bun, Deno, Cloudflare Workers and Vercel Edge, with ESM and CommonJS builds. Server-side only: clients refuse to start with secret keys in a browser-like environment (`assertServerRuntime` in core throws `ConfigError` when a DOM `document` exists).
+- **Runtime:** Node `>=22.12`, Bun, Deno, Cloudflare Workers and Vercel Edge, with ESM and CommonJS builds. Server-side only: clients refuse to start with secret keys in a browser-like environment (`assertServerRuntime` in core throws `ConfigError` when a DOM `document` exists, or `importScripts` does, as in browser Web Workers and Service Workers). Tests that run under jsdom or happy-dom are refused too: run gateway-client tests in the Node environment.
 
 Every package README and description carries this notice: *"Unofficial. Not affiliated with Paymob, Kashier, Fawry, Geidea, PayTabs, Amazon Payment Services or Tap Payments."*
 
@@ -371,6 +371,6 @@ const page = await paytabs.payments.request({
 ## 8. `@bawabajs/testing`
 
 - **Fixtures:** scrubbed callbacks and responses for each gateway. Each says whether it came from a real sandbox (`source: "sandbox"`) or was written from the docs (`source: "synthetic"`). `parseFixture` reads and checks one, and `fixtureRequest` gives the request to pass to a verifier.
-- **Test signers** for each gateway, to build valid signed callbacks in the application's own tests. They are written independently of the clients, so a misreading of the docs in one doesn't hide in the other. Each arrives on its gateway's build day, as a subpath: `@bawabajs/testing/fawry` (`signFawryNotification`, `fawrySignature`, `fawryNotificationSignedString`) exists since Day 4.
+- **Test signers** for each gateway, to build valid signed callbacks in the application's own tests. They are written independently of the clients, so a misreading of the docs in one doesn't hide in the other. Each arrives on its gateway's build day, as a subpath: `@bawabajs/testing/fawry` (`signFawryNotification`, `fawrySignature`, `fawryNotificationSignedString`, and the request signers `fawryChargeSignature`, `fawryStatusSignature`, `fawryRefundSignature` and `fawryCancelSignature`) exists since Day 4.
 - **HTTP helpers:** `fakeFetch(...)` answers each request with the next scripted response or error, records every call, and rejects any request that wasn't scripted, so an unexpected retry fails the test. `jsonResponse` and `webhookRequest` build responses and raw webhook requests.
 - **No secrets needed:** everything works with test secrets.

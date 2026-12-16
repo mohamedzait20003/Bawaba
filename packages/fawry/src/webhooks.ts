@@ -52,7 +52,8 @@ export interface FawryNotificationOptions {
 
 export interface FawryNotification {
   readonly orderStatus: FawryOrderStatus;
-  // Only the seven fields covered by messageSignature, as received.
+  // Only the seven fields covered by messageSignature, as received. Fawry joins them with no separator, so characters
+  // can shift between neighbouring fields under the same signature: match on fawryRefNumber and confirm with a status query.
   readonly signed: Readonly<Record<string, unknown>>;
   // The whole body, untrusted: customer data, fees, items and times are not signed.
   readonly raw: Readonly<Record<string, unknown>>;
@@ -76,15 +77,15 @@ function signedValue(name: string, value: unknown): string {
     return "";
   }
 
-  if (AMOUNT_FIELDS.has(name) && (typeof value === "number" || typeof value === "string")) {
-    return formatAmount(value);
+  if (AMOUNT_FIELDS.has(name)) {
+    return formatAmount(value, name);
   }
 
   if (typeof value === "string" || (typeof value === "number" && Number.isSafeInteger(value))) {
     return String(value);
   }
 
-  throw new InvalidArgumentError(`The signed field ${name} has a value Fawry doesn't sign`);
+  throw new InvalidArgumentError(`The signed field ${name} has a value Fawry doesn't sign`, { gateway: GATEWAY });
 }
 
 // Missing fields sign as "", and amounts are written with exactly 2 decimals (250 → "250.00").
@@ -149,7 +150,7 @@ async function explain(input: unknown, secureKey: string): Promise<FawryNotifica
   const received = receivedSignature(body);
 
   if (received === undefined) {
-    return report(false, "messageSignature is missing");
+    return report(false, "messageSignature is missing or not a string");
   }
 
   if (MD5_HEX.test(received)) {
@@ -177,12 +178,17 @@ async function explain(input: unknown, secureKey: string): Promise<FawryNotifica
   return report(true, "The signature is valid", { signedString, expected, received });
 }
 
-// Explains a verification result for debugging. It never throws, and never includes the secure key.
+// Explains a verification result for debugging. It never throws, never includes the secure key, and, like
+// constructNotification, reports nothing as valid until the caller opts in to the beta recipe.
 export async function inspectNotification(input: unknown, options: FawryNotificationOptions): Promise<FawryNotificationReport> {
   const secureKey = options?.secureKey;
 
   if (typeof secureKey !== "string" || secureKey === "") {
     return report(false, "The secureKey is not configured");
+  }
+
+  if (options.allowBeta !== true) {
+    return report(false, "webhooks.notification is beta: pass allowBeta: true");
   }
 
   const result = await explain(input, secureKey);

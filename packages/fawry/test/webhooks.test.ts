@@ -86,6 +86,14 @@ describe("constructNotification", () => {
     await expect(constructNotification(withBody(JSON.stringify({ ...body, [field]: changed })), OPTIONS)).rejects.toBeInstanceOf(SignatureVerificationError);
   });
 
+  it("can't tell where one signed field ends and the next begins (fawry.md §10: confirm with a status query)", async () => {
+    const original = await signFawryNotification(PAID, KEY);
+    const body = JSON.parse(original.rawBody) as Record<string, unknown>;
+    const shifted = { ...body, fawryRefNumber: "9990002222o", merchantRefNumber: "rder_8731" };
+
+    expect((await constructNotification(withBody(JSON.stringify(shifted)), OPTIONS)).signed).toMatchObject({ merchantRefNumber: "rder_8731" });
+  });
+
   it("accepts a change to an unsigned field, which is why only signed is trusted", async () => {
     const body = JSON.parse((await signFawryNotification(PAID, KEY)).rawBody) as Record<string, unknown>;
     const notification = await constructNotification(withBody(JSON.stringify({ ...body, customerMobile: "01000000002" })), OPTIONS);
@@ -101,6 +109,8 @@ describe("constructNotification", () => {
     ["an object in a signed field", { ...PAID, fawryRefNumber: { id: 1 }, messageSignature: "0".repeat(64) }],
     ["an unsafe integer in a signed field", { ...PAID, fawryRefNumber: 2 ** 60, messageSignature: "0".repeat(64) }],
     ["an amount with 3 decimals", { ...PAID, paymentAmount: 250.005, messageSignature: "0".repeat(64) }],
+    ["an amount with leading zeros", { ...PAID, paymentAmount: "0250", messageSignature: "0".repeat(64) }],
+    ["a boolean amount", { ...PAID, paymentAmount: true, messageSignature: "0".repeat(64) }],
   ])("fails closed on %s", async (_label, body) => {
     await expect(constructNotification(withBody(JSON.stringify(body)), OPTIONS)).rejects.toBeInstanceOf(SignatureVerificationError);
   });
@@ -161,7 +171,8 @@ describe("inspectNotification", () => {
   });
 
   it.each([
-    ["a missing signature", withBody(JSON.stringify(PAID)), "messageSignature is missing"],
+    ["a missing signature", withBody(JSON.stringify(PAID)), "messageSignature is missing or not a string"],
+    ["a signature that isn't a string", withBody(JSON.stringify({ ...PAID, messageSignature: 1 })), "messageSignature is missing or not a string"],
     ["a V1 notification", withBody(JSON.stringify({ ...PAID, messageSignature: "a".repeat(32) })), /V1 notification/],
     ["an unsignable amount", withBody(JSON.stringify({ ...PAID, paymentAmount: -1, messageSignature: "0".repeat(64) })), /plain decimal/],
     ["a body that isn't JSON", withBody("not json"), /JSON/],
@@ -178,6 +189,12 @@ describe("inspectNotification", () => {
     const report = await inspectNotification(await signFawryNotification({ ...PAID, orderStatus: "SETTLED" }, KEY), OPTIONS);
 
     expect(report).toMatchObject({ valid: false, reason: "The signature is valid, but orderStatus is missing or unknown" });
+  });
+
+  it("reports nothing as valid without allowBeta, as constructNotification refuses it (CLAUDE.md rule 9)", async () => {
+    const report = await inspectNotification(await signFawryNotification(PAID, KEY), { secureKey: KEY });
+
+    expect(report).toMatchObject({ valid: false, reason: "webhooks.notification is beta: pass allowBeta: true", expected: undefined });
   });
 
   it("reports a missing key instead of throwing, and never prints the key", async () => {

@@ -91,7 +91,7 @@ If A4 fails, fall back to tsup 9, or emit declarations with `tsc` and bundle the
 
 ### 3.3 Account actions (the lead)
 
-- Create the project email address that every gateway account is registered under (9.1).
+- Create the project email address that every gateway account is registered under (10.1).
 - Create the `@bawabajs` npm org (with 2FA enforced). The repository lives under the lead's own GitHub account (`mohamedzait20003/Bawaba`) until contributors join; then it moves to a `bawaba` GitHub org (GitHub redirects the old URL).
 - Request sandbox or test access from all seven gateways, and contact each one's partner or developer-relations team.
 
@@ -284,6 +284,17 @@ Record them in commit 9. All are Proposals until a sandbox confirms them.
 - **V1 notifications** are recognised by a 32-hex-character (MD5-length) `messageSignature` and refused with a clear message.
 - **Mobile numbers** (`+20…` → `01…`) are converted by the facade (Day 11), not the native client, which sends wire values as given.
 - **`language`** has no default (FWY-11): it is sent only when configured.
+- **From the PR review:**
+  - card data is refused at every depth;
+  - reserved names are refused in any spelling;
+  - a `null` signed field signs as `""`, and an amount string with leading zeros is refused, in both the client and the testing signer;
+  - the idempotency fingerprint covers the unsigned body, so `merchantCode` is included;
+  - every mutation sets `merchantReference`;
+  - `inspectNotification` needs `allowBeta`;
+  - request-signature tests use independent signers in `@bawabajs/testing/fawry`;
+  - core releases the claim when the signal aborts during `claim`, and refuses browser workers (`importScripts`).
+
+  An authentication failure inside a 200 still keeps the claim, as decided above.
 
 ### 6.4 In parallel (the lead)
 
@@ -459,7 +470,7 @@ After day 14, the new developers' main work is **validation and hardening** (cap
 - **Licence: MIT** (decided 17 November 2026):
   - it is short, permissive and the most familiar licence on npm;
   - the copyright line is "The Bawaba contributors";
-  - contributions are accepted under the same licence ("inbound = outbound"), confirmed by the DCO sign-off on every commit (8.2);
+  - contributions are accepted under the same licence ("inbound = outbound"), confirmed by the DCO sign-off on every commit (9.2);
   - it has no explicit patent grant;
   - **no third-party code is copied.** Copying third-party data, such as Sarraf's Apache-2.0 fixtures, needs that data's licence text and attribution in `THIRD_PARTY_NOTICES.md`.
 - **Trademarks:**
@@ -503,14 +514,14 @@ After day 14, the new developers' main work is **validation and hardening** (cap
 | D3 | Fixture source of truth: **root `fixtures/`**, copied into `@bawabajs/testing` at build time | 17 Nov 2026 |
 | D4 | `@bawabajs/testing` depends on **core only**, with signers re-implemented independently from the docs | 17 Nov 2026 |
 | D5 | attw profile: **`--profile node16`** (confirm in spike A5) | 17 Nov 2026 |
-| D6 | Licence: **MIT** (9.2) | 17 Nov 2026 |
+| D6 | Licence: **MIT** (10.2) | 17 Nov 2026 |
 | D8 | npm scope: **`@bawabajs`**, because another account holds `bawaba`. The unscoped facade stays `bawaba`. | 18 Nov 2026 |
 
 ### 11.2 Proposed, awaiting confirmation
 
 | ID | Decision | Recommendation |
 |---|---|---|
-| — | Gateway account holder | **The lead as an individual, under a project email** (9.1) |
+| — | Gateway account holder | **The lead as an individual, under a project email** (10.1) |
 | D7 | Reserve npm names with `0.0.0` placeholders | **Yes, if** spike B2 confirms trusted publishing needs an existing package |
 
 ### 11.3 Open
