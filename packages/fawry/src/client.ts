@@ -2,6 +2,7 @@ import {
   type ApiErrorOptions,
   AuthenticationError,
   assertCapability,
+  assertNoCardData,
   assertServerRuntime,
   BadRequestError,
   type Capabilities,
@@ -101,7 +102,6 @@ const CHARGE_PATH = "/ECommerceWeb/Fawry/payments/charge";
 const STATUS_PATH = "/ECommerceWeb/Fawry/payments/status/v2";
 const REFUND_PATH = "/ECommerceWeb/Fawry/payments/refund";
 const CANCEL_PATH = "/ECommerceWeb/api/orders/cancel-unpaid-order";
-const CARD_KEY_PARTS = ["cardnumber", "cardno", "cvv", "cvc"];
 const NUMERIC_CODE = /^\d{1,6}$/;
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -134,41 +134,13 @@ function normalizeName(name: string): string {
   return name.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
 }
 
-// "pan" counts only as a whole word (PAN, cardPan, card_pan), so names such as "company" pass.
-function isCardKey(name: string): boolean {
-  const normalized = normalizeName(name);
-  const words = name
-    .replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/);
-
-  return words.includes("pan") || CARD_KEY_PARTS.some((part) => normalized.includes(part));
-}
-
-// Every depth is checked: card data inside chargeItems or any nested object is refused too.
-function assertNoCardData(value: unknown, seen: Set<object>): void {
-  if (typeof value !== "object" || value === null || seen.has(value)) {
-    return;
-  }
-
-  seen.add(value);
-
-  for (const [name, item] of Object.entries(value)) {
-    if (isCardKey(name)) {
-      throw new InvalidArgumentError(`Bawaba never sends raw card data: remove "${name}"`, { gateway: GATEWAY });
-    }
-
-    assertNoCardData(item, seen);
-  }
-}
-
 // No method accepts raw card data, and the client sets merchantCode and signature itself, whatever their spelling.
 function assertParams(params: unknown, required: readonly string[], reserved: readonly string[]): asserts params is Readonly<Record<string, unknown>> {
   if (!isRecord(params)) {
     throw new InvalidArgumentError("The Fawry parameters must be an object", { gateway: GATEWAY });
   }
 
-  assertNoCardData(params, new Set());
+  assertNoCardData(params, GATEWAY);
 
   const reservedNames = new Set(reserved.map(normalizeName));
 
