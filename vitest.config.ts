@@ -42,6 +42,7 @@ export default defineConfig({
         "packages/core/src/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
         "packages/testing/src/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
         "packages/fawry/src/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
+        "packages/payfort/src/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
       },
     },
   },
