@@ -8,7 +8,7 @@ This document says **when and how** Bawaba gets built: the two-week schedule, th
 
 ## 1. Summary
 
-- **Who:** the lead, working **solo** and building with **Claude Code**. Up to two more developers may join later (section 9).
+- **Who:** the lead, working **solo** and building with **Claude Code**. Up to two more developers may join later (section 10).
 - **Scope:** **all seven gateways from the start**: Paymob, Kashier, Fawry, Geidea, PayTabs, Amazon Payment Services and Tap. There are no waves; no gateway is deferred or released without the others.
 - **Two-week target:** `0.1.0` of all ten packages (core, seven clients, facade, testing) on the npm **`next`** tag. Every operation not yet proven in a sandbox is marked `beta`.
 - **Then `1.0.0`:** once every gateway's verifiers are proven against real callbacks and an outside reviewer has checked the security-critical code. That depends on gateway onboarding, not on coding speed.
@@ -91,7 +91,7 @@ If A4 fails, fall back to tsup 9, or emit declarations with `tsc` and bundle the
 
 ### 3.3 Account actions (the lead)
 
-- Create the project email address that every gateway account is registered under (10.1).
+- Create the project email address that every gateway account is registered under (11.1).
 - Create the `@bawabajs` npm org (with 2FA enforced). The repository lives under the lead's own GitHub account (`mohamedzait20003/Bawaba`) until contributors join; then it moves to a `bawaba` GitHub org (GitHub redirects the old URL).
 - Request sandbox or test access from all seven gateways, and contact each one's partner or developer-relations team.
 
@@ -303,12 +303,70 @@ Record them in commit 9. All are Proposals until a sandbox confirms them.
 
 ### 6.5 Day-4 definition of done
 
+- [x] The PR is merged into `main` with CI green on every check (PR #12, rebase-merged 16 December 2026).
+- [x] `@bawabajs/fawry` passes the conformance suite with 100% coverage, and every operation is `beta`.
+- [x] Every signature test names its source (fawry.md section or the testing signer), and FWY-12 records that no gateway-provided vector exists.
+- [x] `/code-review` has been run on the PR, and its findings are fixed or explained (all fixed except one: an authentication failure inside a 200 keeps the claim, per 6.3).
+
+## 7. Day 5: `@bawabajs/payfort`
+
+**Goal:** the Amazon Payment Services client, on top of core, with every operation `beta`:
+- the hosted-checkout form fields (`PURCHASE` and `AUTHORIZATION`);
+- capture, void, refund and check status;
+- response-signature verification;
+- the feedback verifier.
+
+**Starting point:** unlike Fawry, there is a **gateway-provided test vector**. The legacy PayFort docs (`docs.payfort.com/docs/in-common/build`) have two SHA-256 worked examples, with phrase `PASS` and 64-character signatures. Both reproduce with the payfort.md §4.1 recipe (checked 17 December 2026). The current page (`paymentservices.amazon.com/docs/developer-resources/signature`) shows a placeholder signature of 68 hex characters, which is not usable.
+
+Three things still keep everything `beta`:
+- SHA-512 has no vector;
+- the HMAC variants stay out (APS-01);
+- whether feedback is signed is Uncertain (APS-02), and nothing has run in a sandbox (CLAUDE.md rule 9).
+
+### 7.1 How the day runs
+
+The same rules as Day 4 (6.1), on the branch `feat/payfort`. The two APS vectors are written as tests before any signing code.
+
+### 7.2 Day-5 commit plan
+
+| # | Commit | Contents | Tests (written first) |
+|---|---|---|---|
+| 1 | `docs: plan Day 5 (Amazon Payment Services)` | This section; the Day 4 ticks; payfort.md §3, §5 and §7 from the APS pages read on 17 December 2026; APS-08 and APS-09 | — |
+| 2 | `refactor(core): share the card-data guard` | `assertNoCardData(value, gateway)` in core, moved from the Fawry client with APS's card fields added; Fawry uses it | The Fawry cases, plus `card_number`, `card_security_code` and `expiry_date` |
+| 3 | `feat(testing): add the APS test signer` | `@bawabajs/testing/payfort`: `apsSignedString(params, phrase)`, `apsSignature(params, phrase, shaType)` and `signApsFeedback(fields, responsePhrase, shaType)`, written from payfort.md §4 without importing the client | The two APS vectors; empty strings kept as `name=`; nulls dropped |
+| 4 | `feat(payfort): add the signature` | `src/signature.ts`: the §4.1 recipe for SHA-256 and SHA-512 | The two APS vectors first; SHA-512 against the testing signer; values that can't be signed refused |
+| 5 | `feat(payfort): add the feedback verifier` | `src/webhooks.ts`: `constructFeedback` and `inspectFeedback`, with the response phrase; an unknown `command` fails closed; `signed` holds every field except `signature` | Feedback signed by the testing signer; each field changed; the request phrase refused; `inspect` never throws or reveals a phrase |
+| 6 | `feat(payfort): add the client` | `src/client.ts`: config and hosts; `checkout.formFields`; `payments.capture`, `voidAuthorization`, `refund` and `checkStatus`; response signatures verified before use; response codes; idempotency; redaction | A fake `fetch` checks each request; each response-code case; a bad response signature; beta gate; card fields refused |
+| 7 | `test(payfort): run the conformance suite and enforce coverage` | `test/conformance.test.ts`; 100% thresholds for `packages/payfort/src` | — |
+| 8 | `feat(tools): re-sign APS fixtures` | `SIGNERS.payfort`, built on the testing signer | A scrubbed feedback body is re-signed and verifies |
+| 9 | `docs: record Day 5 decisions` | payfort.md, PRODUCT_SPECIFICATIONS §5, TECHNICAL_SPECIFICATIONS, the register, changesets | — |
+
+### 7.3 Decisions to settle during the day
+
+Record them in commit 9. All are Proposals until a sandbox confirms them.
+
+- **Every capability is `beta`**, including SHA-256 signing: a docs vector proves the recipe, but only a sandbox fixture can promote a capability. SHA-512 is `beta` with no vector. HMAC-SHA256 and HMAC-SHA512 are left out (APS-01).
+- **Signatures** are sent as lowercase hex. Verification ignores case, because APS's examples use both (APS-08).
+- **Result of a server-to-server call:** the first two digits of `response_code` give the operation's result: `04` capture, `08` void, `06` refund and `12` check status succeed (APS's status table). The `status` field is not used for this, because APS's own samples pair success codes with other statuses (APS-07).
+- **Failures inside a 200:** as for Fawry, an `ApiError` subclass that keeps the claim. `…008` (signature mismatch), `…009` (merchant identifier) and `…010` (access code) → `AuthenticationError`; anything else → `BadRequestError`. On a mutation, `15` (uncertain), `19` (pending), `20` (on hold), a missing `response_code`, or a response signature that is missing or wrong → `OutcomeUnknownError`.
+- **References:** capture, void and refund need `merchant_reference` or `fort_id`, following APS's text rather than its tables (APS-09).
+- **Amounts** are integer minor units (non-negative safe integers, or strings of digits), sent as given.
+- **`language`** defaults to `en`: APS requires it on every request, with the values `en` and `ar`.
+- **`maintenance_reference`** passes through as a wire field. It is not used as the idempotency key: APS describes it as a retry after a decline only (APS-03).
+
+### 7.4 In parallel (the lead)
+
+- Request an APS sandbox; enable SHA-256 and set the feedback URLs to the receiver.
+- Keep chasing Fawry staging, and register the receiver with Paymob and Kashier (5.5).
+
+### 7.5 Day-5 definition of done
+
 - [ ] The PR is merged into `main` with CI green on every check.
-- [ ] `@bawabajs/fawry` passes the conformance suite with 100% coverage, and every operation is `beta`.
-- [ ] Every signature test names its source (fawry.md section or the testing signer), and FWY-12 records that no gateway-provided vector exists.
+- [ ] `@bawabajs/payfort` passes the conformance suite with 100% coverage, and every operation is `beta`.
+- [ ] The two APS vectors are tests, and payfort.md §7 records where they came from.
 - [ ] `/code-review` has been run on the PR, and its findings are fixed or explained.
 
-## 7. Milestones
+## 8. Milestones
 
 The milestones define what each stage must achieve. The two-week schedule compresses Milestones 1–3 into days 1–12. Milestone 0 runs throughout and continues after day 14, and Milestone 4 follows day 14.
 
@@ -399,7 +457,7 @@ Milestone 0 decides **what ships as `supported` and what ships as `beta`**.
 | Tasks | `@bawabajs/express`, `@bawabajs/nestjs` (a module with a raw-body-aware webhook guard) and `@bawabajs/next` (route-handler helpers); runnable examples; a docs site (Astro Starlight or VitePress); issue templates; outreach to each gateway's developer relations and to developer communities in Egypt and the Gulf |
 | Candidates | Paymob subscriptions and QuickLinks; Kashier payment links and saved cards; more gateways by demand (MyFatoorah, Moyasar, HyperPay, Checkout.com); a facade-only `@bawabajs/stripe` |
 
-## 8. After day 14: the path to 1.0
+## 9. After day 14: the path to 1.0
 
 1. **Keep validating:** as each sandbox arrives, capture callbacks, add fixtures and lift `beta` flags in patch releases.
 2. **Track proof publicly:** keep the public status table and the validation log current.
@@ -408,9 +466,9 @@ Milestone 0 decides **what ships as `supported` and what ships as `beta`**.
 
 There is no fixed date: 1.0 waits on the slowest gateway's onboarding and on the review.
 
-## 9. Team
+## 10. Team
 
-### 9.1 Roles
+### 10.1 Roles
 
 The lead holds every role until others join.
 
@@ -429,16 +487,16 @@ The ownership areas follow the signature families, so shared helpers are written
 
 After day 14, the new developers' main work is **validation and hardening** (capturing callbacks, lifting `beta` flags, adapters, docs), not first drafts.
 
-### 9.2 Working rules
+### 10.2 Working rules
 
 - **`CODEOWNERS`:** each gateway package has an owner and a second reviewer from another track. No verifier change merges with only its author's approval.
 - **`CONTRIBUTING.md`:** contributions are licensed under MIT; the fixture-scrubbing rules; a DCO sign-off (`git commit -s`); and Conventional Commit messages (`feat(paymob): …`). There is no separate contributor licence agreement.
 - **Credentials:** nobody keeps gateway credentials on a personal machine longer than needed. CI secrets are the source of truth.
 - **Coordination:** a short weekly call, plus a GitHub Project board with one column per milestone, showing blocked sandbox requests.
 
-## 10. Prerequisites besides code
+## 11. Prerequisites besides code
 
-### 10.1 Gateway accounts
+### 11.1 Gateway accounts
 
 | Gateway | How test access is obtained | What may be needed |
 |---|---|---|
@@ -465,12 +523,12 @@ After day 14, the new developers' main work is **validation and hardening** (cap
   - at least one 3-decimal currency account (KWD or BHD).
 - **Documentation packs:** official Postman collections or PDFs, wherever the public pages are incomplete (Fawry's portal, PayTabs' region page).
 
-### 10.2 Legal and policy
+### 11.2 Legal and policy
 
 - **Licence: MIT** (decided 17 November 2026):
   - it is short, permissive and the most familiar licence on npm;
   - the copyright line is "The Bawaba contributors";
-  - contributions are accepted under the same licence ("inbound = outbound"), confirmed by the DCO sign-off on every commit (9.2);
+  - contributions are accepted under the same licence ("inbound = outbound"), confirmed by the DCO sign-off on every commit (10.2);
   - it has no explicit patent grant;
   - **no third-party code is copied.** Copying third-party data, such as Sarraf's Apache-2.0 fixtures, needs that data's licence text and attribution in `THIRD_PARTY_NOTICES.md`.
 - **Trademarks:**
@@ -489,7 +547,7 @@ After day 14, the new developers' main work is **validation and hardening** (cap
   - sandboxes only;
   - contract tests never use live keys.
 
-### 10.3 Budget
+### 11.3 Budget
 
 | Item | Cost |
 |---|---|
@@ -499,9 +557,9 @@ After day 14, the new developers' main work is **validation and hardening** (cap
 | Domain for the docs site | About US$10–20 a year |
 | Security review | Free from a trusted volunteer; otherwise a paid review before 1.0 |
 
-## 11. Decisions
+## 12. Decisions
 
-### 11.1 Settled
+### 12.1 Settled
 
 | ID | Decision | Date |
 |---|---|---|
@@ -514,23 +572,23 @@ After day 14, the new developers' main work is **validation and hardening** (cap
 | D3 | Fixture source of truth: **root `fixtures/`**, copied into `@bawabajs/testing` at build time | 17 Nov 2026 |
 | D4 | `@bawabajs/testing` depends on **core only**, with signers re-implemented independently from the docs | 17 Nov 2026 |
 | D5 | attw profile: **`--profile node16`** (confirm in spike A5) | 17 Nov 2026 |
-| D6 | Licence: **MIT** (10.2) | 17 Nov 2026 |
+| D6 | Licence: **MIT** (11.2) | 17 Nov 2026 |
 | D8 | npm scope: **`@bawabajs`**, because another account holds `bawaba`. The unscoped facade stays `bawaba`. | 18 Nov 2026 |
 
-### 11.2 Proposed, awaiting confirmation
+### 12.2 Proposed, awaiting confirmation
 
 | ID | Decision | Recommendation |
 |---|---|---|
-| — | Gateway account holder | **The lead as an individual, under a project email** (10.1) |
+| — | Gateway account holder | **The lead as an individual, under a project email** (11.1) |
 | D7 | Reserve npm names with `0.0.0` placeholders | **Yes, if** spike B2 confirms trusted publishing needs an existing package |
 
-### 11.3 Open
+### 12.3 Open
 
 1. **Partner programs:** whether to approach each gateway's partner program now. Recommended: yes, together with the sandbox requests.
 2. **Kashier's primary flow** (hosted page or Payment Sessions). Decide from the validation results.
 3. **Tap:** a native client (current plan) or a wrapper of the official SDK. Revisit in Milestone 4.
 
-## 12. Risks
+## 13. Risks
 
 | # | Risk | Mitigation |
 |---|---|---|

@@ -61,12 +61,14 @@ Labels: **Verified**, **Secondary**, **Uncertain** (see PRODUCT_REQUIREMENTS).
 | PTB-07 | PayTabs | The `payments.request` response fields (`tran_ref`, …) | Uncertain | [paytabs.md](../specifications/gateways/paytabs.md) validation checklist | Open | | |
 | PTB-08 | PayTabs | `response_status` values and where they sit in the IPN and query payloads | Uncertain | [paytabs.md](../specifications/gateways/paytabs.md) validation checklist | Open | | |
 | APS-01 | Amazon Payment Services | Which SHA types the dashboard offers, and how the HMAC variants are computed | Uncertain | [payfort.md](../specifications/gateways/payfort.md) validation checklist | Open | | |
-| APS-02 | Amazon Payment Services | Whether feedback is signed with the response phrase | Uncertain | [payfort.md](../specifications/gateways/payfort.md) validation checklist | Open | | |
+| APS-02 | Amazon Payment Services | Whether feedback is signed with the response phrase | Uncertain | [payfort.md](../specifications/gateways/payfort.md) validation checklist | Open | | The verifier assumes so, behind `beta` (Day 5) |
 | APS-03 | Amazon Payment Services | `maintenance_reference` retry semantics (safe idempotent refund retry?) | Uncertain | [payfort.md](../specifications/gateways/payfort.md) validation checklist | Open | | |
 | APS-04 | Amazon Payment Services | The feedback retry policy | Uncertain | [payfort.md](../specifications/gateways/payfort.md) validation checklist | Open | | |
 | APS-05 | Amazon Payment Services | The 302 response conflict noted in the docs | Uncertain | [payfort.md](../specifications/gateways/payfort.md) validation checklist | Open | | |
 | APS-06 | Amazon Payment Services | Visa's "last decimal is 0" rule in practice for 3-decimal currencies | Uncertain | [payfort.md](../specifications/gateways/payfort.md) validation checklist | Open | | |
-| APS-07 | Amazon Payment Services | The response-code and status table | Uncertain | [payfort.md](../specifications/gateways/payfort.md) validation checklist | Open | | |
+| APS-07 | Amazon Payment Services | The response-code and status table: read 17 December 2026, but APS's samples contradict it, so which field carries the result needs a sandbox | Uncertain | [payfort.md](../specifications/gateways/payfort.md) validation checklist | Open | | The client reads the first two digits of `response_code` (Day 5) |
+| APS-08 | Amazon Payment Services | The hex case APS accepts for request signatures (its examples use both) | Uncertain | A sandbox request signed in lowercase | Open | | |
+| APS-09 | Amazon Payment Services | Whether capture, void and refund accept `fort_id` alone | Uncertain | A sandbox capture by `fort_id` only | Open | | |
 | TAP-01 | Tap | The retrieve-charge path | Uncertain | [tap.md](../specifications/gateways/tap.md) validation checklist | Open | | |
 | TAP-02 | Tap | The parameters appended to `redirect.url`, and whether they are signed | Uncertain | [tap.md](../specifications/gateways/tap.md) validation checklist | Open | | |
 | TAP-03 | Tap | The refund `amount` type (integer or decimal) | Uncertain | [tap.md](../specifications/gateways/tap.md) validation checklist | Open | | |
