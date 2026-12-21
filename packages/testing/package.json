@@ -31,6 +31,17 @@
         "default": "./dist/fawry.cjs"
       }
     },
+    "./payfort": {
+      "@bawabajs/source": "./src/payfort.ts",
+      "import": {
+        "types": "./dist/payfort.d.ts",
+        "default": "./dist/payfort.js"
+      },
+      "require": {
+        "types": "./dist/payfort.d.cts",
+        "default": "./dist/payfort.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "files": [
