@@ -12,6 +12,7 @@ Test helpers for [Bawaba](../../README.md) gateway clients and for your own test
 
 Independent test signers, written from each gateway's spec without importing its client:
 - `@bawabajs/testing/fawry`: `signFawryNotification(fields, secureKey)` builds a V2 server notification with its `messageSignature`; `fawrySignature` and `fawryNotificationSignedString` expose the recipe; `fawryChargeSignature`, `fawryStatusSignature`, `fawryRefundSignature` and `fawryCancelSignature` sign requests. They refuse the values the Fawry verifier refuses. The recipes are Secondary (Fawry's portal was unreachable), so a test that passes proves a reading of the docs, not Fawry's behaviour.
+- `@bawabajs/testing/payfort`: `apsSignature(params, phrase, shaType)` and `apsSignedString(params, phrase)` follow the APS recipe (sorted `name=value` pairs wrapped in the phrase; empty strings kept, nulls dropped); `signApsFeedback(fields, responsePhrase, shaType)` builds a signed JSON feedback body. Its tests reproduce APS's own worked examples.
 
 Scrubbed fixtures and the other gateways' signers arrive on each gateway's build day.
 

@@ -28,7 +28,7 @@ node --experimental-strip-types tools/fixtures/record.ts <capture.json> --scenar
 ```
 
 1. **Scrubs** names, emails, phones, addresses, card numbers and masked PANs, credentials, merchant IDs and IP addresses ([fixtures/README.md](../fixtures/README.md)). It replaces values in place and never re-serializes, so every other byte stays as captured. It prints how many values of each kind it replaced; it never prints them.
-2. **Re-signs** the scrubbed payload with `test_secret_do_not_use`, using the gateway's signer in `fixtures/signers.ts`. Signers are added on each gateway's build day from its independent `@bawabajs/testing` signer (Fawry so far); they load `@bawabajs/testing` from its build, so run `pnpm build` first. **Until a gateway has one, the recorder writes a draft** to `tools/.captures/drafts/` and exits with code 2: a draft is not a fixture.
+2. **Re-signs** the scrubbed payload with `test_secret_do_not_use`, using the gateway's signer in `fixtures/signers.ts`. Signers are added on each gateway's build day from its independent `@bawabajs/testing` signer (Fawry and APS so far); they load `@bawabajs/testing` from its build, so run `pnpm build` first. **Until a gateway has one, the recorder writes a draft** to `tools/.captures/drafts/` and exits with code 2: a draft is not a fixture.
 3. **Writes** the fixture. `--source sandbox` needs an `--account` alias and `--verified-original`, which you pass only after the captured payload verified against its real signature (rule 6).
 
 Then run `pnpm check:secrets` and read the fixture before committing it.
