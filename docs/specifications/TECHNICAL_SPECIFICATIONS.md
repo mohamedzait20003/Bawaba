@@ -1,6 +1,6 @@
 # Bawaba: technical specifications
 
-*Last updated 14 December 2026. Status: Proposal, except where a section says it was built. `@bawabajs/core` (§3), the `@bawabajs/testing` skeleton, the validation tooling (§12) and `@bawabajs/fawry` (Day 4, written from secondary sources) exist; no code has run against any gateway yet.*
+*Last updated 18 December 2026. Status: Proposal, except where a section says it was built. `@bawabajs/core` (§3), the `@bawabajs/testing` skeleton, the validation tooling (§12) `@bawabajs/fawry` (Day 4, written from secondary sources) and `@bawabajs/payfort` (Day 5) exist; no code has run against any gateway yet.*
 
 This document says **how Bawaba is built**:
 - the architecture and the design of `@bawabajs/core`;
@@ -411,7 +411,7 @@ The adapter packages (`express/`, `nestjs/`, `next/`) are created after 1.0, not
   - the default run includes `test/**/*.test.ts` and excludes `test/contract/`;
   - `BAWABA_CONTRACT=1` runs only `test/contract/` (used by `contract.yml`);
   - a `tools` project for the validation tooling's tests (left out of contract runs);
-  - `v8` coverage over `packages/*/src`, with 100% thresholds (lines, branches, functions, statements) on `packages/core/src`, `packages/testing/src` and `packages/fawry/src`. Each other gateway package gets its threshold on its build day.
+  - `v8` coverage over `packages/*/src`, with 100% thresholds (lines, branches, functions, statements) on `packages/core/src`, `packages/testing/src`, `packages/fawry/src` and `packages/payfort/src`. Each other gateway package gets its threshold on its build day.
 - **`.changeset/config.json`:** a fixed group `[["bawaba", "@bawabajs/*"]]`, public access, base branch `main`. At `1.0`, the gateway packages switch to independent versions.
 
 ### 8.6 Package template
@@ -532,7 +532,7 @@ All scripts are TypeScript (`scripts/*.ts`), type-checked with `scripts/tsconfig
 3. **Playwright (dev dependency only)**, to drive hosted pages, 3DS challenges, the Amazon Payment Services form POST and Geidea's JS checkout. Gateways may block headless browsers (Uncertain); the fallback is a documented manual capture run before each release. Not added yet.
 4. **Fixture recorder and scrubber** (`tools/fixtures/`):
    - **`scrub.ts`** replaces names, emails, phones (consistently: one real number, one fake), addresses, card numbers and masked PANs, BIN and last-four fields, credentials, merchant IDs and IP addresses, by key and, for emails and card numbers, wherever they appear. Keys are matched in JSON strings and numbers, form pairs, query parameters and header names (without `x-`). A neutral key takes its parent object's meaning for phones and merchant IDs (`phone.number`, `merchant.id`), and `state`, `area`, `district` and `floor` count as address only inside an address, billing or shipping object. It works on the raw text and never re-serializes JSON or forms, so every byte it doesn't replace stays as captured. It also drops `content-length` and `host`.
-   - **`record.ts`** scrubs a capture, re-signs it with `test_secret_do_not_use` through the gateway's signer in `signers.ts`, and writes `fixtures/<gateway>/<source>-<scenario>.json`. Signers are added on each gateway's build day, built on the independent `@bawabajs/testing` signer (Fawry since Day 4, which replaces only the `messageSignature` value in the raw text; run `pnpm build` first, because the tools load `@bawabajs/testing` from its build); until then it writes a draft to `tools/.captures/drafts/` and exits with code 2. A `sandbox` fixture needs an account alias and `--verified-original`.
+   - **`record.ts`** scrubs a capture, re-signs it with `test_secret_do_not_use` through the gateway's signer in `signers.ts`, and writes `fixtures/<gateway>/<source>-<scenario>.json`. Signers are added on each gateway's build day, built on the independent `@bawabajs/testing` signer (Fawry since Day 4 and APS since Day 5, each replacing only the signature value in the raw text; APS uses the test secret as the response phrase, with SHA-256; run `pnpm build` first, because the tools load `@bawabajs/testing` from its build); until then it writes a draft to `tools/.captures/drafts/` and exits with code 2. A `sandbox` fixture needs an account alias and `--verified-original`.
 
 ## 13. Uncertainty register
 
