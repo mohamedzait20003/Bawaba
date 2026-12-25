@@ -385,6 +385,20 @@ describe("responses (payfort.md §3 and §5)", () => {
     expect(await store.get("k")).toMatchObject({ state: "held" });
   });
 
+  it.each([
+    ["payments.capture", "04777", (aps: Payfort) => aps.payments.capture(CAPTURE, { idempotencyKey: "k" })],
+    ["payments.refund", "06777", (aps: Payfort) => aps.payments.refund(CAPTURE, { idempotencyKey: "k" })],
+    ["payments.voidAuthorization", "08777", (aps: Payfort) => aps.payments.voidAuthorization({ merchant_reference: "order_8731" }, { idempotencyKey: "k" })],
+  ])("treats %s with its success status and message 777 as an unknown outcome, not a success", async (operation, code, call) => {
+    const { payfort, store } = client({}, await signed({ response_code: code }));
+    const error = await call(payfort).catch((thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(OutcomeUnknownError);
+    expect(error).toMatchObject({ operation, merchantReference: "order_8731" });
+    expect((error as Error).cause).toBeInstanceOf(GatewayServerError);
+    expect(await store.get("k")).toMatchObject({ state: "held" });
+  });
+
   it("treats the same statuses on a read as a failure", async () => {
     const { payfort } = client({}, await signed({ response_code: "15000" }));
 

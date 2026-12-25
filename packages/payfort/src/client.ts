@@ -432,15 +432,15 @@ function checkResponse(response: HttpResponse, spec: RequestSpec, operation: Ope
 
   const status = code.slice(0, 2);
   const message = code.slice(2);
+  const text = `${GATEWAY} returned response_code ${code} for ${spec.operation}`;
+
+  // Checked before the success status: 04777 is a capture APS processed but could not confirm.
+  if (mutation && (UNKNOWN_STATUSES.has(status) || message === UNCONFIRMED_MESSAGE)) {
+    throw unknownOutcome(spec, new GatewayServerError(text, options));
+  }
 
   if (status === operation.success) {
     return data;
-  }
-
-  const text = `${GATEWAY} returned response_code ${code} for ${spec.operation}`;
-
-  if (mutation && (UNKNOWN_STATUSES.has(status) || message === UNCONFIRMED_MESSAGE)) {
-    throw unknownOutcome(spec, new GatewayServerError(text, options));
   }
 
   throw AUTHENTICATION_MESSAGES.has(message) ? new AuthenticationError(text, options) : new BadRequestError(text, options);
