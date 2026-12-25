@@ -75,7 +75,7 @@ The dashboard sections are "Merchant Management → Security Settings" for the c
 - Capture, void, refund and check status need `merchant_reference` or `fort_id` (APS-09).
 - `checkout.formFields` returns `{ action, method: "POST", fields }` with every value as a string and nulls left out. The access code is in the form, by APS's design; the phrases never leave the server.
 - **Responses:** the signature is verified with the response phrase before anything else is read. On a mutation, a missing or wrong signature, a body that isn't a JSON object, or a missing `response_code` throws `OutcomeUnknownError`; on a read, `SignatureVerificationError` or `GatewayServerError`.
-- **Result:** the first two digits of `response_code` must be the operation's success status: `04` capture, `08` void, `06` refund, `12` check status. On a mutation, `15`, `19`, `20` or message `777` throws `OutcomeUnknownError`. Message `008`, `009` or `010` throws `AuthenticationError`; anything else `BadRequestError`, carrying HTTP 200, so the idempotency claim stays held.
+- **Result:** the first two digits of `response_code` must be the operation's success status: `04` capture, `08` void, `06` refund, `12` check status. On a mutation, `15`, `19`, `20` or message `777` throws `OutcomeUnknownError`, even with the success status (`04777` is a capture APS processed but could not confirm). Message `008`, `009` or `010` throws `AuthenticationError`; anything else `BadRequestError`, carrying HTTP 200, so the idempotency claim stays held.
 - The idempotency fingerprint covers the unsigned body without `access_code`, so it includes `merchant_identifier` and no credential reaches the store.
 - `maintenance_reference` is a wire field only, not the idempotency key (APS-03).
 
